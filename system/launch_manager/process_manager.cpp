@@ -274,6 +274,9 @@ bool ProcessManager::StartOne(ManagedProcess& process) {
     }
 
     if (pid == 0) {
+        // Terminal Ctrl+C must reach the supervisor first. Otherwise the tty
+        // sends SIGINT to every provider before dependency-ordered stop begins.
+        if (setpgid(0, 0) != 0) { perror("setpgid"); _exit(127); }
         if (channel[0] >= 0) {
             close(channel[0]);
             if (fcntl(channel[1], F_SETFD, 0) != 0) _exit(127);

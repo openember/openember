@@ -8,6 +8,7 @@ if len(sys.argv)>1 and sys.argv[1]=='worker':
     def stop(*_):
         log('stop'); time.sleep(.15); log('exit'); sys.exit(0)
     signal.signal(signal.SIGTERM,stop)
+    signal.signal(signal.SIGINT,lambda *_: (log('unexpected_interrupt'),sys.exit(77)))
     log('start'); time.sleep(float(delay))
     if notify=='yes':
         channel=socket.socket(fileno=int(os.environ.pop('OPENEMBER_READY_FD')))
@@ -41,6 +42,14 @@ with tempfile.TemporaryDirectory(prefix='ember-dependencies-') as folder:
         finally:
             try: os.killpg(process.pid,signal.SIGKILL)
             except ProcessLookupError: pass
+            # Workers have separate groups so terminal SIGINT cannot bypass
+            # dependency shutdown. Clean isolated fixture children on failure.
+            for e in events():
+                if e[2]!='start':continue
+                try:
+                    command=pathlib.Path(f'/proc/{e[3]}/cmdline').read_bytes()
+                    if str(root/'events').encode() in command:os.kill(e[3],signal.SIGKILL)
+                except (ProcessLookupError,FileNotFoundError):pass
             output.close()
     process,output=start([spec('consumer',['provider']),spec('provider',delay='.5')])
     try:
@@ -55,6 +64,16 @@ with tempfile.TemporaryDirectory(prefix='ember-dependencies-') as folder:
         entries=events()
         assert max(e[0] for e in entries if e[1:3]==['consumer','exit'])<max(e[0] for e in entries if e[1:3]==['provider','stop'])
     finally: finish(process,output)
+    (root/'events').unlink(missing_ok=True)
+    process,output=start([spec('consumer',['provider']),spec('provider')])
+    try:
+        wait(lambda:any(e[1:3]==['consumer','ready'] for e in events()))
+        os.killpg(process.pid,signal.SIGINT)  # Same delivery as terminal Ctrl+C.
+        assert process.wait(timeout=8)==0
+        history=events()
+        assert not any(e[2]=='unexpected_interrupt' for e in history)
+        assert next(e[0] for e in history if e[1:3]==['consumer','exit'])<next(e[0] for e in history if e[1:3]==['provider','stop'])
+    finally:finish(process,output)
     # An opt-in physical controller may need operator assistance after its
     # shutdown budget. Keep it and its providers alive rather than sending KILL.
     for protected in (False, True):
