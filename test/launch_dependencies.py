@@ -55,6 +55,24 @@ with tempfile.TemporaryDirectory(prefix='ember-dependencies-') as folder:
         entries=events()
         assert max(e[0] for e in entries if e[1:3]==['consumer','exit'])<max(e[0] for e in entries if e[1:3]==['provider','stop'])
     finally: finish(process,output)
+    # An opt-in physical controller may need operator assistance after its
+    # shutdown budget. Keep it and its providers alive rather than sending KILL.
+    for protected in (False, True):
+        (root/'events').unlink(missing_ok=True)
+        consumer=spec('consumer',['provider'])
+        consumer['shutdown_timeout_ms']=20
+        consumer['force_kill_on_shutdown_timeout']=not protected
+        process,output=start([consumer,spec('provider')])
+        try:
+            wait(lambda:any(e[1:3]==['consumer','ready'] for e in events()))
+            process.terminate()
+            assert process.wait(timeout=8)==0
+            history=events()
+            exits=[e[0] for e in history if e[1:3]==['consumer','exit']]
+            assert bool(exits)==protected
+            if protected:
+                assert next(e[0] for e in history if e[1:3]==['provider','stop'])>exits[0]
+        finally:finish(process,output)
     (root/'events').unlink()
     process,output=start([spec('blocked',['silent']),spec('silent',notify='no')])
     try:

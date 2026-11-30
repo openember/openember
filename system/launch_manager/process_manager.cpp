@@ -143,6 +143,12 @@ void ProcessManager::CheckStopDeadlines() {
     for (auto& process : processes_)
         if (process.pid > 0 && process.state == ProcessState::kStopping &&
             std::chrono::steady_clock::now() >= process.stop_deadline) {
+            if(!process.spec.force_kill_on_shutdown_timeout && process.intentional_stop) {
+                LOG_W("Shutdown still pending: name=%s pid=%d; forced kill disabled; providers remain running",
+                      process.spec.name.c_str(),static_cast<int>(process.pid));
+                process.stop_deadline=std::chrono::steady_clock::time_point::max();
+                continue;
+            }
             (void)kill(process.pid, SIGKILL);
             process.stop_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
         }
@@ -169,6 +175,7 @@ ProcessManager::ProcessEvent ProcessManager::StartProcess(ProcessSpec spec) {
         spec.notify_ready = existing->spec.notify_ready;
         spec.startup_timeout = existing->spec.startup_timeout;
         spec.shutdown_timeout = existing->spec.shutdown_timeout;
+        spec.force_kill_on_shutdown_timeout = existing->spec.force_kill_on_shutdown_timeout;
         spec.heartbeat_timeout = existing->spec.heartbeat_timeout;
     }
     std::vector<ProcessSpec> graph;

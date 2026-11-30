@@ -33,6 +33,9 @@ struct ProcessSpec {
     std::uint32_t restart_limit = 0;
     std::chrono::milliseconds startup_timeout{3000};
     std::chrono::milliseconds shutdown_timeout{3000};
+    // Some physical controllers must wait for an operator after a failed safe
+    // shutdown. Their providers stay alive until the controller actually exits.
+    bool force_kill_on_shutdown_timeout = true;
     std::chrono::milliseconds heartbeat_timeout{0};
 };
 
