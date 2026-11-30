@@ -1,378 +1,320 @@
-/*
- * Copyright (c) 2022-2026, OpenEmber Team
- * SPDX-License-Identifier: Apache-2.0
- */
-
-#include <unistd.h>
-
-#include <chrono>
-#include <cstdint>
-#include <exception>
-#include <map>
-#include <mutex>
-#include <string>
-#include <thread>
-#include <vector>
-
-#define MODULE_NAME "device_manager"
-#define LOG_TAG MODULE_NAME
-#include "openember.h"
-
-#include "openember/framework/system_bus.hpp"
+/* Copyright (c) 2026, OpenEmber Team. SPDX-License-Identifier: Apache-2.0 */
+#include "openember/device_inventory/inventory.hpp"
 #include "openember/init.hpp"
-#include "openember/msgs/common/v1/common.pb.h"
+#include "openember/launch.hpp"
+#include "openember/link/options.hpp"
 #include "openember/msgs/device/v1/device.pb.h"
-#include "openember/msgs/lifecycle/v1/lifecycle.pb.h"
+#include "openember/msgs/diagnostics/v1/diagnostics.pb.h"
 #include "openember/msgs/node/v1/node.pb.h"
 #include "openember/node.hpp"
-
+#include <chrono>
+#include <csignal>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <unistd.h>
+namespace d = openember::msgs::device::v1;
+namespace inv = openember::device_inventory;
 namespace {
-
-constexpr const char* kRobotId = "openember";
-constexpr const char* kInstanceId = MODULE_NAME;
-constexpr const char* kNodeInfoTopic = "/nodes/device_manager/info";
-constexpr const char* kHeartbeatTopic = "/nodes/device_manager/heartbeat";
-constexpr const char* kDeviceInfoTopic = "/devices/runtime_demo/info";
-constexpr const char* kDeviceStateTopic = "/devices/runtime_demo/state";
-constexpr const char* kAllDeviceInfoTopic = "/devices/*/info";
-constexpr const char* kAllDeviceStateTopic = "/devices/*/state";
-constexpr const char* kDeviceQueryService = "/devices/query";
-constexpr auto kHeartbeatPeriod = std::chrono::seconds(1);
-constexpr std::uint64_t kNodeInfoPublishInterval = 10;
-
-std::uint64_t UnixTimeNs() {
-    const auto now = std::chrono::system_clock::now().time_since_epoch();
-    return static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
+volatile std::sig_atomic_t stopped = 0;
+void Stop(int) { stopped = 1; }
+std::uint64_t Now() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
 }
-
-void FillHeader(openember::msgs::common::v1::Header* header,
-                std::uint64_t sequence,
-                const openember::msgs::common::v1::Header* request_header = nullptr) {
-    header->set_source_node(MODULE_NAME);
-    header->set_source_instance(kInstanceId);
-    header->set_robot_id(kRobotId);
-    header->set_sequence(sequence);
-    header->set_timestamp_unix_ns(UnixTimeNs());
-    if (request_header) {
-        header->set_trace_id(request_header->trace_id());
-        header->set_request_id(request_header->request_id());
-    }
+std::uint64_t Unix() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
 }
-
-void FillStatus(openember::msgs::common::v1::Status* status,
-                bool ok,
-                const std::string& message) {
-    status->set_code(ok ? 0 : 1);
-    status->set_message(message);
+void Header(openember::msgs::common::v1::Header *h, const std::string &robot,
+            const std::string &session, std::uint64_t seq) {
+  h->set_robot_id(robot);
+  h->set_source_node("device_manager");
+  h->set_source_instance(session);
+  h->set_sequence(seq);
+  h->set_timestamp_unix_ns(Unix());
 }
-
-void ConfigureQos(openember::msgs::common::v1::QosProfile* qos) {
-    qos->set_queue_size(8);
-    qos->set_reliability(openember::msgs::common::v1::RELIABILITY_RELIABLE);
-    qos->set_durability(openember::msgs::common::v1::DURABILITY_VOLATILE);
-}
-
-void AddTopic(openember::msgs::node::v1::NodeInfo* info,
-              const std::string& name,
-              const std::string& type,
-              openember::msgs::node::v1::EndpointDirection direction) {
-    auto* topic = info->add_topics();
-    topic->set_name(name);
-    topic->set_type(type);
-    topic->set_direction(direction);
-    ConfigureQos(topic->mutable_qos());
-}
-
-void AddService(openember::msgs::node::v1::NodeInfo* info,
-                const std::string& name,
-                const std::string& request_type,
-                const std::string& response_type) {
-    auto* service = info->add_services();
-    service->set_name(name);
-    service->set_request_type(request_type);
-    service->set_response_type(response_type);
-    service->set_direction(openember::msgs::node::v1::ENDPOINT_DIRECTION_SERVICE_SERVER);
-    ConfigureQos(service->mutable_qos());
-}
-
-void AddLabel(openember::msgs::node::v1::NodeInfo* info,
-              const std::string& key,
-              const std::string& value) {
-    auto* label = info->add_labels();
-    label->set_key(key);
-    label->set_value(value);
-}
-
-struct ManagedDevice {
-    openember::msgs::device::v1::DeviceInfo info;
-    openember::msgs::device::v1::DeviceState state;
-    bool has_info = false;
-    bool has_state = false;
-};
-
-openember::msgs::node::v1::NodeInfo BuildNodeInfo(std::uint64_t sequence,
-                                                  std::uint64_t start_time_unix_ns) {
-    openember::msgs::node::v1::NodeInfo info;
-    FillHeader(info.mutable_header(), sequence);
-    info.set_node_name(MODULE_NAME);
-    info.set_instance_id(kInstanceId);
-    info.set_process_name(MODULE_NAME);
-    info.set_process_id(static_cast<std::uint32_t>(getpid()));
-    info.set_kind(openember::msgs::node::v1::NODE_KIND_SYSTEM);
-    info.set_version("0.1.0");
-    info.set_start_time_unix_ns(start_time_unix_ns);
-
-    AddTopic(&info,
-             kNodeInfoTopic,
-             "openember.msgs.node.v1.NodeInfo",
-             openember::msgs::node::v1::ENDPOINT_DIRECTION_PUBLISHER);
-    AddTopic(&info,
-             kHeartbeatTopic,
-             "openember.msgs.node.v1.NodeHeartbeat",
-             openember::msgs::node::v1::ENDPOINT_DIRECTION_PUBLISHER);
-    AddTopic(&info,
-             kDeviceInfoTopic,
-             "openember.msgs.device.v1.DeviceInfo",
-             openember::msgs::node::v1::ENDPOINT_DIRECTION_PUBLISHER);
-    AddTopic(&info,
-             kDeviceStateTopic,
-             "openember.msgs.device.v1.DeviceState",
-             openember::msgs::node::v1::ENDPOINT_DIRECTION_PUBLISHER);
-    AddTopic(&info,
-             kAllDeviceInfoTopic,
-             "openember.msgs.device.v1.DeviceInfo",
-             openember::msgs::node::v1::ENDPOINT_DIRECTION_SUBSCRIBER);
-    AddTopic(&info,
-             kAllDeviceStateTopic,
-             "openember.msgs.device.v1.DeviceState",
-             openember::msgs::node::v1::ENDPOINT_DIRECTION_SUBSCRIBER);
-    AddService(&info,
-               kDeviceQueryService,
-               "openember.msgs.device.v1.DeviceQuery",
-               "openember.msgs.device.v1.DeviceQueryResponse");
-
-    AddLabel(&info, "role", "system");
-    info.add_capabilities("device_registry");
-    info.add_capabilities("device_query");
-    info.add_capabilities("device_topic_aggregation");
-    return info;
-}
-
-std::vector<ManagedDevice> BuildInitialDevices() {
-    ManagedDevice runtime;
-
-    auto* info_header = runtime.info.mutable_header();
-    FillHeader(info_header, 0);
-    runtime.info.set_device_id("runtime_demo");
-    runtime.info.set_name("Runtime Demo Device");
-    runtime.info.set_category(openember::msgs::device::v1::DEVICE_CATEGORY_SENSOR);
-    runtime.info.set_driver("openember.demo");
-    runtime.info.set_path("virtual://runtime_demo");
-    runtime.info.set_bus("virtual");
-    runtime.info.add_capabilities("heartbeat_source");
-    runtime.info.add_capabilities("demo_sensor");
-    auto* label = runtime.info.add_labels();
-    label->set_key("source");
-    label->set_value("static");
-
-    FillHeader(runtime.state.mutable_header(), 0);
-    runtime.state.set_device_id(runtime.info.device_id());
-    runtime.state.set_availability(
-        openember::msgs::device::v1::DEVICE_AVAILABILITY_ONLINE);
-    runtime.state.set_health(openember::msgs::common::v1::HEALTH_STATE_OK);
-    runtime.state.set_message("runtime demo device online");
-    runtime.has_info = true;
-    runtime.has_state = true;
-
-    return {runtime};
-}
-
-class DeviceRegistry {
-public:
-    explicit DeviceRegistry(const std::vector<ManagedDevice>& initial_devices) {
-        for (const auto& device : initial_devices) {
-            if (device.has_info) {
-                UpdateInfo(device.info);
-            }
-            if (device.has_state) {
-                UpdateState(device.state);
-            }
-        }
-    }
-
-    void UpdateInfo(const openember::msgs::device::v1::DeviceInfo& info) {
-        if (info.device_id().empty()) {
-            return;
-        }
-
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto& device = devices_[info.device_id()];
-        device.info = info;
-        device.has_info = true;
-        if (!device.has_state) {
-            device.state.set_device_id(info.device_id());
-            device.state.set_availability(
-                openember::msgs::device::v1::DEVICE_AVAILABILITY_OFFLINE);
-            device.state.set_health(openember::msgs::common::v1::HEALTH_STATE_STALE);
-            device.state.set_message("device state not reported yet");
-            device.has_state = true;
-        }
-    }
-
-    void UpdateState(const openember::msgs::device::v1::DeviceState& state) {
-        if (state.device_id().empty()) {
-            return;
-        }
-
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto& device = devices_[state.device_id()];
-        device.state = state;
-        device.has_state = true;
-    }
-
-    std::size_t Size() const {
-        std::lock_guard<std::mutex> lock(mutex_);
-        std::size_t count = 0;
-        for (const auto& [_, device] : devices_) {
-            if (device.has_info) {
-                ++count;
-            }
-        }
-        return count;
-    }
-
-    openember::msgs::device::v1::DeviceQueryResponse Query(
-        const openember::msgs::device::v1::DeviceQuery& request,
-        std::uint64_t sequence) const {
-        openember::msgs::device::v1::DeviceQueryResponse response;
-        FillHeader(response.mutable_header(), sequence, &request.header());
-        FillStatus(response.mutable_status(), true, "ok");
-
-        std::lock_guard<std::mutex> lock(mutex_);
-        for (const auto& [_, device] : devices_) {
-            if (!device.has_info) {
-                continue;
-            }
-            if (!request.device_id().empty() &&
-                request.device_id() != device.info.device_id()) {
-                continue;
-            }
-            if (request.category() !=
-                    openember::msgs::device::v1::DEVICE_CATEGORY_UNSPECIFIED &&
-                request.category() != device.info.category()) {
-                continue;
-            }
-
-            *response.add_devices() = device.info;
-            if (request.include_state() && device.has_state) {
-                *response.add_states() = device.state;
-            }
-        }
-
-        return response;
-    }
-
-private:
-    mutable std::mutex mutex_;
-    std::map<std::string, ManagedDevice> devices_;
-};
-
-}  // namespace
-
-int main() {
-    log_init(MODULE_NAME);
-    LOG_I("Version: %lu.%lu.%lu", EMBER_VERSION, EMBER_SUBVERSION, EMBER_REVISION);
-
-    try {
-        openember::framework::InitSystemClient();
-        auto node = openember::CreateNode(MODULE_NAME);
-
-        auto node_info_pub =
-            node->Advertise<openember::msgs::node::v1::NodeInfo>(kNodeInfoTopic);
-        auto heartbeat_pub =
-            node->Advertise<openember::msgs::node::v1::NodeHeartbeat>(kHeartbeatTopic);
-        auto device_info_pub =
-            node->Advertise<openember::msgs::device::v1::DeviceInfo>(kDeviceInfoTopic);
-        auto device_state_pub =
-            node->Advertise<openember::msgs::device::v1::DeviceState>(kDeviceStateTopic);
-
-        auto static_devices = BuildInitialDevices();
-        DeviceRegistry registry(static_devices);
-        auto device_info_sub =
-            node->Subscribe<openember::msgs::device::v1::DeviceInfo>(
-                kAllDeviceInfoTopic,
-                [&](const openember::msgs::device::v1::DeviceInfo& info) {
-                    registry.UpdateInfo(info);
-                });
-        auto device_state_sub =
-            node->Subscribe<openember::msgs::device::v1::DeviceState>(
-                kAllDeviceStateTopic,
-                [&](const openember::msgs::device::v1::DeviceState& state) {
-                    registry.UpdateState(state);
-                });
-
-        std::uint64_t query_sequence = 0;
-        auto query_service = node->CreateService<
-            openember::msgs::device::v1::DeviceQuery,
-            openember::msgs::device::v1::DeviceQueryResponse>(
-            kDeviceQueryService,
-            [&](const openember::msgs::device::v1::DeviceQuery& request) {
-                return registry.Query(request, query_sequence++);
-            });
-
-        const auto start = std::chrono::steady_clock::now();
-        const auto start_time_unix_ns = UnixTimeNs();
-        std::uint64_t sequence = 0;
-        std::uint64_t info_sequence = 0;
-
-        while (openember::Ok()) {
-            if (sequence % kNodeInfoPublishInterval == 0) {
-                (void)node_info_pub.Publish(BuildNodeInfo(info_sequence, start_time_unix_ns));
-                for (auto& device : static_devices) {
-                    FillHeader(device.info.mutable_header(), sequence);
-                    registry.UpdateInfo(device.info);
-                    (void)device_info_pub.Publish(device.info);
-                }
-                ++info_sequence;
-            }
-
-            const auto uptime = std::chrono::steady_clock::now() - start;
-            openember::msgs::node::v1::NodeHeartbeat heartbeat;
-            FillHeader(heartbeat.mutable_header(), sequence);
-            heartbeat.set_node_name(MODULE_NAME);
-            heartbeat.set_instance_id(kInstanceId);
-            heartbeat.set_lifecycle_state(
-                openember::msgs::lifecycle::v1::LIFECYCLE_STATE_ACTIVE);
-            heartbeat.set_health(openember::msgs::common::v1::HEALTH_STATE_OK);
-            heartbeat.set_uptime_ms(static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::milliseconds>(uptime).count()));
-            heartbeat.set_status_message("managing devices");
-
-            auto* devices_metric = heartbeat.add_metrics();
-            devices_metric->set_name("device_manager.devices");
-            devices_metric->set_value(static_cast<double>(registry.Size()));
-            devices_metric->set_unit("count");
-
-            (void)heartbeat_pub.Publish(heartbeat);
-
-            for (auto& device : static_devices) {
-                FillHeader(device.state.mutable_header(), sequence);
-                registry.UpdateState(device.state);
-                (void)device_state_pub.Publish(device.state);
-            }
-
-            ++sequence;
-            std::this_thread::sleep_for(kHeartbeatPeriod);
-        }
-
-        openember::Shutdown();
-        log_deinit();
+} // namespace
+int main(int argc, char **argv) {
+  try {
+    std::string config, overlay, connect = "tcp/127.0.0.1:7447",
+                                 robot = "openember";
+    bool check_config = false;
+    for (int i = 1; i < argc; ++i) {
+      const std::string arg = argv[i];
+      if (arg == "--check-config") {
+        check_config = true;
+        continue;
+      }
+      if (arg == "--help") {
+        std::cout << "device_manager [--config inventory.yaml] [--override "
+                     "instance.yaml] [--robot ID] [--connect LOCATOR]\n";
         return 0;
-    } catch (const std::exception& e) {
-        LOG_E("device_manager failed: %s", e.what());
-        openember::Shutdown();
-        log_deinit();
-        return 1;
+      }
+      if (i + 1 == argc)
+        throw std::invalid_argument("missing option value");
+      const std::string value = argv[++i];
+      if (arg == "--config")
+        config = value;
+      else if (arg == "--override")
+        overlay = value;
+      else if (arg == "--robot")
+        robot = value;
+      else if (arg == "--connect")
+        connect = value;
+      else
+        throw std::invalid_argument("unknown device_manager option: " + arg);
     }
+    if (config.empty() && !overlay.empty())
+      throw std::invalid_argument("override requires config");
+    inv::Inventory inventory;
+    inventory.robot_id = robot;
+    if (!config.empty())
+      inventory = inv::Load(config, overlay);
+    if (check_config) {
+      if (config.empty())
+        throw std::invalid_argument("--check-config requires --config");
+      std::cout << "INVENTORY_CONFIG_OK robot=" << inventory.robot_id
+                << " modules=" << inventory.modules.size() << '\n';
+      return 0;
+    }
+    robot = inventory.robot_id;
+    const auto session =
+        "devices-" + std::to_string(Unix()) + "-" + std::to_string(getpid());
+    inv::Registry registry(inventory, Now());
+    std::mutex mutex;
+    std::map<std::string, d::DeviceInfo> infos;
+    std::map<std::string, d::DeviceState> states;
+    for (const auto &m : inventory.modules) {
+      auto &info = infos[m.endpoint_id];
+      Header(info.mutable_header(), robot, session, 0);
+      info.set_device_id(m.endpoint_id);
+      info.set_name(m.name);
+      auto *label = info.add_labels();
+      label->set_key("module_id");
+      label->set_value(m.id);
+    }
+    openember::RuntimeOptions options;
+    options.robot_id = robot;
+    options.link = openember::link::LocalClientOptions();
+    options.link.connect = connect;
+    std::signal(SIGINT, Stop);
+    std::signal(SIGTERM, Stop);
+    openember::Init(options);
+    {
+      auto node = openember::CreateNode("device_manager");
+      auto info_sub =
+          node->Subscribe<d::DeviceInfo>("/devices/*/info", [&](const auto &m) {
+            if (m.header().robot_id() != robot || m.device_id().empty() ||
+                m.ByteSizeLong() > 16384)
+              return;
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!config.empty()) {
+              bool expected = false;
+              for (const auto &module : inventory.modules)
+                if (module.endpoint_id == m.device_id() &&
+                    module.owner == m.header().source_node())
+                  expected = true;
+              if (!expected)
+                return;
+            }
+            if (!infos.count(m.device_id()) && infos.size() >= 64)
+              return;
+            infos[m.device_id()] = m;
+          });
+      auto state_sub = node->Subscribe<d::DeviceState>(
+          "/devices/*/state", [&](const auto &m) {
+            if (m.ByteSizeLong() > 16384)
+              return;
+            inv::Observation o;
+            const auto &h = m.header();
+            o.robot_id = h.robot_id();
+            o.endpoint_id = m.device_id();
+            o.owner = h.source_node();
+            o.session = h.source_instance();
+            o.sequence = h.sequence();
+            o.session_started_ns = m.owner_start_time_unix_ns();
+            o.sample_sequence = m.sample_sequence();
+            o.sample_age_ms = m.sample_age_ms();
+            o.communication_age_ms = m.communication_age_ms();
+            o.communication_valid = m.communication_valid();
+            o.evidence_known = m.observation_status_known();
+            o.sample_valid = m.sample_valid();
+            o.sample_observed = m.sample_observed();
+            o.online = m.availability() == d::DEVICE_AVAILABILITY_ONLINE ||
+                       m.availability() == d::DEVICE_AVAILABILITY_DEGRADED;
+            o.failed =
+                m.availability() == d::DEVICE_AVAILABILITY_ERROR ||
+                m.health() == openember::msgs::common::v1::HEALTH_STATE_ERROR;
+            o.message = m.message();
+            std::lock_guard<std::mutex> lock(mutex);
+            if (registry.Update(o, Now()))
+              states[m.device_id()] = m;
+          });
+      std::uint64_t sequence = 0;
+      auto snapshot = [&] {
+        d::DeviceInventorySnapshot s;
+        Header(s.mutable_header(), robot, session, ++sequence);
+        s.set_manager_session(session);
+        s.set_online(true);
+        s.set_stale_after_ms(3500);
+        s.set_configured(!config.empty());
+        s.set_model(inventory.model);
+        s.set_robot_sn(inventory.robot_sn);
+        s.set_config_revision(inventory.revision);
+        s.set_purpose(inventory.purpose);
+        bool complete = true, required = true;
+        for (const auto &r : registry.Snapshot(Now())) {
+          auto *c = s.add_devices();
+          c->set_module_id(r.module.id);
+          c->set_endpoint_id(r.module.endpoint_id);
+          c->set_name(r.module.name);
+          c->set_owner(r.module.owner);
+          c->set_required(r.module.required);
+          c->set_installed(r.module.installed);
+          c->set_enabled(r.module.enabled);
+          c->set_state(r.state);
+          c->set_reason(r.reason);
+          c->set_observation_ready(r.ready);
+          c->set_arrival_observed(r.has_arrival);
+          c->set_arrival_age_ms(r.arrival_age_ms);
+          c->set_progress_observed(r.has_progress);
+          c->set_progress_age_ms(r.progress_age_ms);
+          c->set_owner_session(r.session);
+          complete = complete && r.state != "checking";
+          if (r.module.required && !r.ready)
+            required = false;
+        }
+        for (const auto &f : registry.Features(Now())) {
+          auto *out = s.add_features();
+          out->set_name(f.name);
+          out->set_observation_ready(f.ready);
+          for (const auto &id : f.blocked_by)
+            out->add_blocked_by(id);
+        }
+        s.set_initial_check_complete(complete);
+        s.set_required_devices_ready(!config.empty() && required);
+        return s;
+      };
+      auto publisher =
+          node->Advertise<d::DeviceInventorySnapshot>("/devices/inventory");
+      auto diagnostics =
+          node->Advertise<openember::msgs::diagnostics::v1::DiagnosticArray>(
+              "/diagnostics/device_manager");
+      auto query = node->CreateService<d::DeviceQuery, d::DeviceQueryResponse>(
+          "/devices/query", [&](const auto &req) {
+            std::lock_guard<std::mutex> lock(mutex);
+            d::DeviceQueryResponse response;
+            Header(response.mutable_header(), robot, session, sequence);
+            response.mutable_status()->set_message("ok");
+            if (!req.header().robot_id().empty() &&
+                req.header().robot_id() != robot) {
+              response.mutable_status()->set_code(1);
+              return response;
+            }
+            *response.mutable_inventory() = snapshot();
+            for (const auto &[id, info] : infos) {
+              if ((!req.device_id().empty() && req.device_id() != id) ||
+                  (req.category() != d::DEVICE_CATEGORY_UNSPECIFIED &&
+                   req.category() != info.category()))
+                continue;
+              *response.add_devices() = info;
+              if (req.include_state()) {
+                auto *state = response.add_states();
+                if (states.count(id))
+                  *state = states.at(id);
+                Header(state->mutable_header(), robot, session, sequence);
+                state->set_device_id(id);
+                state->set_availability(d::DEVICE_AVAILABILITY_OFFLINE);
+                state->set_health(
+                    openember::msgs::common::v1::HEALTH_STATE_STALE);
+                state->set_sample_valid(false);
+                for (const auto &r : registry.Snapshot(Now()))
+                  if (r.module.endpoint_id == id) {
+                    state->set_message(r.reason);
+                    state->set_sample_valid(r.ready);
+                    if (r.has_progress)
+                      state->set_sample_age_ms(r.progress_age_ms);
+                    state->set_availability(
+                        r.ready              ? d::DEVICE_AVAILABILITY_ONLINE
+                        : r.state == "fault" ? d::DEVICE_AVAILABILITY_ERROR
+                                             : d::DEVICE_AVAILABILITY_OFFLINE);
+                    state->set_health(
+                        r.ready ? openember::msgs::common::v1::HEALTH_STATE_OK
+                        : r.state == "fault"
+                            ? openember::msgs::common::v1::HEALTH_STATE_ERROR
+                            : openember::msgs::common::v1::HEALTH_STATE_STALE);
+                  }
+              }
+            }
+            return response;
+          });
+      auto heartbeat =
+          node->Advertise<openember::msgs::node::v1::NodeHeartbeat>(
+              "/nodes/device_manager/heartbeat");
+      auto node_info = node->Advertise<openember::msgs::node::v1::NodeInfo>(
+          "/nodes/device_manager/info");
+      if (!openember::launch::NotifyReady())
+        throw std::runtime_error(
+            "device_manager readiness notification failed");
+      std::cout << "DEVICE_MANAGER_READY modules=" << inventory.modules.size()
+                << " robot=" << robot << std::endl;
+      while (!stopped && openember::Ok()) {
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          auto s = snapshot();
+          publisher.Publish(s);
+          openember::msgs::diagnostics::v1::DiagnosticArray array;
+          Header(array.mutable_header(), robot, session, sequence);
+          for (const auto &check : s.devices()) {
+            auto *status = array.add_status();
+            Header(status->mutable_header(), robot, session, sequence);
+            status->set_name("device_inventory." + check.module_id());
+            status->set_node_name("device_manager");
+            status->set_hardware_id(check.endpoint_id());
+            status->set_message(check.reason());
+            namespace diag = openember::msgs::diagnostics::v1;
+            status->set_level(
+                check.observation_ready() || check.state() == "not_installed" ||
+                        (!check.required() && check.state() == "disabled")
+                    ? diag::DIAGNOSTIC_LEVEL_OK
+                : check.state() == "checking" ? diag::DIAGNOSTIC_LEVEL_STALE
+                : check.required()            ? diag::DIAGNOSTIC_LEVEL_ERROR
+                                              : diag::DIAGNOSTIC_LEVEL_WARNING);
+          }
+          diagnostics.Publish(array);
+          openember::msgs::node::v1::NodeHeartbeat h;
+          Header(h.mutable_header(), robot, session, sequence);
+          h.set_node_name("device_manager");
+          h.set_instance_id(session);
+          h.set_health(openember::msgs::common::v1::HEALTH_STATE_OK);
+          h.set_lifecycle_state(
+              openember::msgs::lifecycle::v1::LIFECYCLE_STATE_ACTIVE);
+          h.set_status_message("device checks; no control authority");
+          heartbeat.Publish(h);
+          openember::msgs::node::v1::NodeInfo i;
+          Header(i.mutable_header(), robot, session, sequence);
+          i.set_node_name("device_manager");
+          i.set_instance_id(session);
+          i.set_process_id(getpid());
+          i.set_kind(openember::msgs::node::v1::NODE_KIND_SYSTEM);
+          i.add_capabilities("device_inventory");
+          i.add_capabilities("device_query");
+          i.add_capabilities("startup_checks");
+          node_info.Publish(i);
+        }
+        for (int i = 0; i < 10 && !stopped; ++i)
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+    }
+    openember::Shutdown();
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "device_manager: " << e.what() << '\n';
+    openember::Shutdown();
+    return 1;
+  }
 }

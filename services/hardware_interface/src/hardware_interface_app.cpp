@@ -61,7 +61,7 @@ openember::msgs::diagnostics::v1::DiagnosticLevel ToDiagnosticLevel(
     if (status.state == EndpointState::kError) {
         return openember::msgs::diagnostics::v1::DIAGNOSTIC_LEVEL_ERROR;
     }
-    if (status.degraded || status.error_count > 0 || status.timeout_count > 0) {
+    if (status.degraded) {
         return openember::msgs::diagnostics::v1::DIAGNOSTIC_LEVEL_WARNING;
     }
     if (status.state == EndpointState::kRunning) {
@@ -109,7 +109,7 @@ openember::msgs::common::v1::HealthState ToHealthState(const EndpointStatus& sta
     if (status.state == EndpointState::kError) {
         return openember::msgs::common::v1::HEALTH_STATE_ERROR;
     }
-    if (status.degraded || status.error_count > 0 || status.timeout_count > 0) {
+    if (status.degraded) {
         return openember::msgs::common::v1::HEALTH_STATE_WARNING;
     }
     if (status.state == EndpointState::kRunning) {
@@ -525,6 +525,17 @@ openember::msgs::device::v1::DeviceState HardwareInterfaceApp::BuildDeviceState(
     state.set_availability(ToDeviceAvailability(status.state));
     state.set_health(ToHealthState(status));
     state.set_message(status.message);
+    state.set_owner_start_time_unix_ns(start_time_unix_ns_);
+    state.set_observation_status_known(status.observation_status_known);
+    state.set_sample_sequence(status.sample_count);
+    const auto now = openember::hardware::SteadyTimeNs();
+    const bool observed = status.last_sample_monotonic_ns > 0 && status.last_sample_monotonic_ns <= now;
+    state.set_sample_observed(observed);
+    state.set_sample_valid(observed && status.sample_valid);
+    if (observed) state.set_sample_age_ms((now - status.last_sample_monotonic_ns) / 1000000);
+    const bool communication = status.last_communication_monotonic_ns > 0 && status.last_communication_monotonic_ns <= now;
+    state.set_communication_valid(communication);
+    if (communication) state.set_communication_age_ms((now - status.last_communication_monotonic_ns) / 1000000);
 
     AddMetric(state.add_metrics(),
               "sample_count",

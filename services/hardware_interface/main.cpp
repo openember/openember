@@ -8,6 +8,8 @@
 #include <iostream>
 #include <string>
 #include <utility>
+#include <chrono>
+#include <unistd.h>
 
 #include "openember/init.hpp"
 #include "openember/launch.hpp"
@@ -27,6 +29,7 @@ void HandleStopSignal(int signal) {
 struct CliOptions {
     std::string config_path;
     std::string connect;
+    std::string name;
     bool show_help = false;
 };
 
@@ -49,6 +52,11 @@ bool ParseArgs(int argc, char** argv, CliOptions* options) {
         if (arg == "--connect") {
             if (i+1>=argc || !options->connect.empty()) { std::cerr<<"expected one --connect locator\n"; return false; }
             options->connect=argv[++i]; if (options->connect.empty()) return false;
+            continue;
+        }
+        if (arg == "--name") {
+            if (i+1>=argc) return false;
+            options->name=argv[++i];
             continue;
         }
         if (arg == "--config") {
@@ -97,6 +105,8 @@ int main(int argc, char** argv) {
                       << cli.config_path << std::endl;
         }
 
+        if (!cli.name.empty()) config.node_name=cli.name;
+        config.instance_id=config.node_name+"-"+std::to_string(std::chrono::system_clock::now().time_since_epoch().count())+"-"+std::to_string(getpid());
         openember::RuntimeOptions runtime;
         runtime.robot_id=config.robot_id;
         runtime.link=openember::link::LocalClientOptions();

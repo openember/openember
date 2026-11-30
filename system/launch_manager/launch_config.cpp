@@ -1,10 +1,12 @@
 #include "launch_config.hpp"
+#include "openember/device_inventory/inventory.hpp"
 
 #include <stdexcept>
 #include <functional>
 #include <cstdlib>
 #include <filesystem>
 #include <set>
+#include <optional>
 
 #include <yaml-cpp/yaml.h>
 
@@ -136,15 +138,48 @@ LaunchConfig LoadLaunchConfig(const std::string& path,
 
     const auto nodes = root["nodes"];
     const auto launch_dir = std::filesystem::absolute(path).parent_path().string();
+    std::optional<openember::device_inventory::Inventory> inventory;
+    std::string inventory_path, inventory_override;
+    const auto resolve = [&](const std::string& value) {
+        const auto expanded = ReplaceAll(ExpandValue(value, openember_bin_dir), "${launch.dir}", launch_dir);
+        return std::filesystem::absolute(std::filesystem::path(launch_dir) / expanded).lexically_normal().string();
+    };
+    if (runtime && runtime["device_inventory"]) {
+        inventory_path = resolve(runtime["device_inventory"].as<std::string>());
+        if (runtime["device_inventory_override"])
+            inventory_override = resolve(runtime["device_inventory_override"].as<std::string>());
+        inventory = openember::device_inventory::Load(inventory_path, inventory_override);
+        if (inventory->robot_id != config.runtime.robot_id)
+            throw std::runtime_error("launch/inventory robot identity mismatch");
+    } else if (runtime && runtime["device_inventory_override"]) {
+        throw std::runtime_error("device_inventory_override requires device_inventory");
+    }
     if (!nodes || !nodes.IsSequence()) {
         throw std::runtime_error("launch file must contain a 'nodes' sequence");
     }
 
     for (const auto& node : nodes) {
+        const openember::device_inventory::Module* module = nullptr;
+        if (node["device_module"]) {
+            if (!inventory) throw std::runtime_error("device_module requires runtime.device_inventory");
+            module = &inventory->Find(node["device_module"].as<std::string>());
+            if (StringValue(node, "name") != module->owner)
+                throw std::runtime_error("device module owner does not match launch node");
+            // Do not resolve credentials or environment for absent hardware.
+            if (!module->installed || !module->enabled) continue;
+        }
         ProcessSpec spec;
         spec.name = StringValue(node, "name");
         spec.command = ExpandValue(StringValue(node, "command"), openember_bin_dir);
         spec.args = ParseArgs(node, openember_bin_dir);
+        if (module) for (auto& arg : spec.args) arg = ReplaceAll(arg, "${device.config}", module->config);
+        if (node["inventory_manager"] && node["inventory_manager"].as<bool>()) {
+            if (!inventory) throw std::runtime_error("inventory_manager requires runtime.device_inventory");
+            for (const auto& arg : spec.args)
+                if (arg == "--config" || arg == "--override") throw std::runtime_error("inventory_manager config is supplied by launch");
+            spec.args.insert(spec.args.end(), {"--config", inventory_path});
+            if (!inventory_override.empty()) spec.args.insert(spec.args.end(), {"--override", inventory_override});
+        }
         spec.env = ParseEnv(node, openember_bin_dir);
         spec.working_directory =
             ExpandValue(StringValue(node, "working_directory"), openember_bin_dir);
@@ -180,6 +215,13 @@ LaunchConfig LoadLaunchConfig(const std::string& path,
         }
 
         config.processes.push_back(std::move(spec));
+    }
+
+    if (inventory) for (const auto& module : inventory->modules) {
+        if (!module.installed || !module.enabled) continue;
+        bool found = false;
+        for (const auto& spec : config.processes) if (spec.name == module.owner) found = true;
+        if (!found) throw std::runtime_error("installed module has no launch owner: " + module.id);
     }
 
     ValidateLaunchGraph(config.processes);

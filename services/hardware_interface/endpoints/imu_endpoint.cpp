@@ -25,6 +25,7 @@ ImuEndpoint::ImuEndpoint(EndpointConfig config, EndpointContext context,
     status_.device_id = config_.endpoint_id;
     status_.driver = config_.driver;
     status_.mode = config_.mode;
+    status_.observation_status_known = true;
 }
 
 ImuEndpoint::~ImuEndpoint() {
@@ -136,6 +137,8 @@ void ImuEndpoint::Run() {
             status_.last_sample_monotonic_ns = msg.receive_time_monotonic_ns() != 0
                 ? msg.receive_time_monotonic_ns() : msg.sample_time_monotonic_ns();
             status_.last_publish_monotonic_ns = openember::hardware::SteadyTimeNs();
+            status_.sample_valid = msg.orientation_valid();
+            status_.last_communication_monotonic_ns = status_.last_sample_monotonic_ns;
         }
     } catch (const std::exception& e) {
         SetError(e.what());

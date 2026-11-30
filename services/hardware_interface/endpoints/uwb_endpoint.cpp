@@ -1,4 +1,5 @@
 #include "openember/hardware/timestamp.hpp"
+#include "openember/sensor/diagnostics.hpp"
 #include "openember/services/hardware_interface/uwb_endpoint_factory.hpp"
 #include <atomic>
 #include <map>
@@ -16,6 +17,7 @@ class UwbEndpoint final : public HardwareEndpoint {
         status_.endpoint_id = status_.device_id = config_.endpoint_id;
         status_.driver = config_.driver;
         status_.mode = config_.mode;
+        status_.observation_status_known = true;
     }
     ~UwbEndpoint() override { Stop(); }
     const std::string &Id() const override { return config_.endpoint_id; }
@@ -97,6 +99,16 @@ class UwbEndpoint final : public HardwareEndpoint {
         try {
             while (running_ && openember::Ok()) {
                 auto result = driver_->ReadSample(std::chrono::milliseconds(100));
+                // Valid protocol frames (including status notifications) prove
+                // communication only; they never prove target measurement validity.
+                auto* diagnostics = dynamic_cast<sensor::ISensorDiagnostics*>(driver_.get());
+                if (diagnostics) for (const auto& counter : diagnostics->ReadDiagnostics()) {
+                    if (counter.name == "frames" && counter.value > communication_frames_) {
+                        communication_frames_ = counter.value;
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        status_.last_communication_monotonic_ns = hardware::SteadyTimeNs();
+                    }
+                }
                 if (!running_)
                     break;
                 if (!result.Ok()) {
@@ -139,6 +151,8 @@ class UwbEndpoint final : public HardwareEndpoint {
                 ++status_.publish_count;
                 status_.last_sample_monotonic_ns = sample.receive_time_monotonic_ns;
                 status_.last_publish_monotonic_ns = hardware::SteadyTimeNs();
+                status_.sample_valid = sample.range_valid || sample.position_xy_valid;
+                status_.last_communication_monotonic_ns = hardware::SteadyTimeNs();
             }
         } catch (const std::exception &e) {
             Error(e.what());
@@ -156,6 +170,7 @@ class UwbEndpoint final : public HardwareEndpoint {
     mutable std::mutex mutex_;
     EndpointStatus status_;
     std::map<std::string, std::pair<std::string, std::uint64_t>> progress_;
+    std::uint64_t communication_frames_ = 0;
 };
 } // namespace
 std::unique_ptr<HardwareEndpoint> MakeUwbEndpoint(EndpointConfig c, EndpointContext context,

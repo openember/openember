@@ -1,3 +1,8 @@
+get_target_property(_device_contract openember::msgs_cpp OPENEMBER_DEVICE_CONTRACT_VERSION)
+if(NOT _device_contract OR _device_contract LESS 2)
+    message(FATAL_ERROR "Device inventory requires openember-msgs device contract >= 2; update the messages source")
+endif()
+
 project(openember_hardware_interface VERSION 0.1.0 LANGUAGES CXX)
 
 if(NOT OPENEMBER_WITH_YAMLCPP)

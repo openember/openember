@@ -8,6 +8,8 @@ OpenEmber 的轻量、清晰和可裁剪，又能支撑未来更复杂的整机�
 
 当前启动依赖和就绪行为以[实现契约](../design/launch-readiness-and-dependencies.md)为准；整机状态基础见[通用状态组件](../design/system-state-manager.md)。本文的演进章节含历史计划，不代表全部已经实现。
 
+2026-11-30 确认的设备清单、必装/选装、单机安装事实与功能依赖、自检及 RobotsBoard 对接方向，见[本机设备清单与启动自检](../design/device-inventory-and-self-check.md)。该扩展待实施，现有 device_manager 尚不是完整自检服务。
+
 ## 一、核心结论
 
 OpenEmber 的系统级职责应拆成五类：

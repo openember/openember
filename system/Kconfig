@@ -17,6 +17,8 @@ config OPENEMBER_SYSTEM_LOG_SERVICE
 config OPENEMBER_SYSTEM_DEVICE_MANAGER
     bool "Build system node: device_manager"
     default y
+    depends on OPENEMBER_ENABLE_LINK
+    depends on OPENEMBER_USE_YAMLCPP
 
 config OPENEMBER_SYSTEM_CONFIG_SERVICE
     bool "Build system node: config_service"
