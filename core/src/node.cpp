@@ -1,6 +1,10 @@
 #include "openember/node.hpp"
 
+#include "openember/logging/logger.hpp"
 #include <utility>
+#ifdef OPENEMBER_LOG_JOURNAL
+#include "openember/logging/journal.hpp"
+#endif
 
 namespace openember {
 namespace {
@@ -34,12 +38,16 @@ std::string JoinName(const std::string& ns, const std::string& name) {
 
 }  // namespace
 
-Node::Node(std::shared_ptr<Context> context,
-           std::string name,
-           const NodeOptions& options)
-    : context_(std::move(context)),
-      name_(NormalizeName(std::move(name))),
-      namespace_name_(NormalizeName(options.namespace_name)) {}
+Node::Node(std::shared_ptr<Context> context, std::string name, const NodeOptions &options)
+    : context_(std::move(context)), name_(NormalizeName(std::move(name))),
+      namespace_name_(NormalizeName(options.namespace_name)) {
+#ifdef OPENEMBER_LOG_JOURNAL
+    if (logging::JournalEnabled() &&
+        logging::init_if_needed(logging::JournalEnvironment(name_).node_name)) {
+        logging::default_logger().info("node logging started");
+    }
+#endif
+}
 
 const std::string& Node::Name() const {
     return name_;

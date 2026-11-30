@@ -1,4 +1,6 @@
 /* Copyright (c) 2026, OpenEmber Team. SPDX-License-Identifier: Apache-2.0 */
+#include <sstream>
+#include "openember/logging/scoped.hpp"
 #include "openember/device_inventory/inventory.hpp"
 #include "openember/init.hpp"
 #include "openember/launch.hpp"
@@ -39,7 +41,10 @@ void Header(openember::msgs::common::v1::Header *h, const std::string &robot,
 }
 } // namespace
 int main(int argc, char **argv) {
+  openember::logging::DeinitGuard logging_guard;
   try {
+    openember::logging::init_if_needed("device_manager");
+    openember::logging::default_logger().info("initializing node");
     std::string config, overlay, connect = "tcp/127.0.0.1:7447",
                                  robot = "openember";
     bool check_config = false;
@@ -260,8 +265,12 @@ int main(int argc, char **argv) {
       if (!openember::launch::NotifyReady())
         throw std::runtime_error(
             "device_manager readiness notification failed");
-      std::cout << "DEVICE_MANAGER_READY modules=" << inventory.modules.size()
-                << " robot=" << robot << std::endl;
+      {
+        std::ostringstream message;
+        message << "DEVICE_MANAGER_READY modules=" << inventory.modules.size()
+                << " robot=" << robot;
+        openember::logging::default_logger().info(message.str());
+      }
       while (!stopped && openember::Ok()) {
         {
           std::lock_guard<std::mutex> lock(mutex);
@@ -313,7 +322,11 @@ int main(int argc, char **argv) {
     openember::Shutdown();
     return 0;
   } catch (const std::exception &e) {
-    std::cerr << "device_manager: " << e.what() << '\n';
+    {
+      std::ostringstream message;
+      message << "device_manager: " << e.what();
+      openember::logging::default_logger().error(message.str());
+    }
     openember::Shutdown();
     return 1;
   }

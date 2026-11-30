@@ -76,7 +76,7 @@ def hardware(args, work):
     invalid.write_text("endpoints: [\n")
     result = subprocess.run([args.hardware, "--config", str(invalid)],
                             capture_output=True, text=True, timeout=5)
-    require(result.returncode == 2 and "config error" in result.stderr,
+    require(result.returncode == 2 and "config error" in result.stdout + result.stderr,
             f"invalid config was not rejected: {result.stdout}{result.stderr}")
     listener_log = work / "listener.log"
     with running([args.listener], listener_log) as listener:

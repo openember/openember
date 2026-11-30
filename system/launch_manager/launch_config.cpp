@@ -1,4 +1,7 @@
 #include "launch_config.hpp"
+#ifdef OPENEMBER_LOG_JOURNAL
+#include "openember/logging/journal.hpp"
+#endif
 #include "openember/device_inventory/inventory.hpp"
 
 #include <stdexcept>
@@ -136,6 +139,49 @@ LaunchConfig LoadLaunchConfig(const std::string& path,
             StringValue(runtime["link"], "listen", config.runtime.listen_endpoint);
     }
 
+    if (runtime && runtime["logging"]) {
+#ifdef OPENEMBER_LOG_JOURNAL
+        const auto log = runtime["logging"];
+        if (!log.IsMap())
+            throw std::runtime_error("runtime.logging must be a map");
+        const std::set<std::string> keys{"directory", "level",          "rotate_mb",
+                                         "backups", "queue_capacity", "max_runs", "max_total_mb"};
+        for (const auto &kv : log)
+            if (!keys.count(kv.first.as<std::string>()))
+                throw std::runtime_error("unknown runtime.logging setting");
+        openember::logging::JournalOptions options;
+        options.directory = ExpandValue(StringValue(log, "directory"), openember_bin_dir);
+        options.robot_id = config.runtime.robot_id;
+        options.node_name = "launch_manager";
+        options.connect = config.runtime.listen_endpoint;
+        options.level = StringValue(log, "level", "info");
+        const auto mb = log["rotate_mb"] ? log["rotate_mb"].as<std::size_t>() : 2;
+        if (mb < 1 || mb > 64)
+            throw std::runtime_error("log rotate_mb must be 1..64");
+        options.file_bytes = mb * 1024 * 1024;
+        options.backups = log["backups"] ? log["backups"].as<std::size_t>() : 3;
+        options.queue_capacity =
+            log["queue_capacity"] ? log["queue_capacity"].as<std::size_t>() : 2048;
+        options.max_runs = log["max_runs"] ? log["max_runs"].as<std::size_t>() : 20;
+        const auto total_mb = log["max_total_mb"] ? log["max_total_mb"].as<std::size_t>() : 256;
+        if (total_mb < 16 || total_mb > 4096) throw std::runtime_error("log max_total_mb must be 16..4096");
+        options.max_total_bytes = total_mb * 1024 * 1024;
+        openember::logging::ValidateJournalOptions(options);
+        config.runtime.logging_env = {
+            {"OPENEMBER_LOG_DIR", options.directory},
+            {"OPENEMBER_LOG_ROBOT", options.robot_id},
+            {"OPENEMBER_LOG_CONNECT", options.connect},
+            {"OPENEMBER_LOG_NODE", options.node_name},
+            {"OPENEMBER_LOG_LEVEL", options.level},
+            {"OPENEMBER_LOG_ROTATE_MB", std::to_string(mb)},
+            {"OPENEMBER_LOG_BACKUPS", std::to_string(options.backups)},
+            {"OPENEMBER_LOG_QUEUE", std::to_string(options.queue_capacity)},
+            {"OPENEMBER_LOG_MAX_RUNS", std::to_string(options.max_runs)},
+            {"OPENEMBER_LOG_TOTAL_MB", std::to_string(total_mb)}};
+#else
+        throw std::runtime_error("managed logging requires public message support");
+#endif
+    }
     const auto nodes = root["nodes"];
     const auto launch_dir = std::filesystem::absolute(path).parent_path().string();
     std::optional<openember::device_inventory::Inventory> inventory;
@@ -181,6 +227,12 @@ LaunchConfig LoadLaunchConfig(const std::string& path,
             if (!inventory_override.empty()) spec.args.insert(spec.args.end(), {"--override", inventory_override});
         }
         spec.env = ParseEnv(node, openember_bin_dir);
+        for (const auto &kv : config.runtime.logging_env)
+            spec.env.emplace(kv);
+        if (!config.runtime.logging_env.empty()) {
+            spec.env["OPENEMBER_LOG_NODE"] = spec.name;
+            spec.env["OPENEMBER_LOG_ROBOT"] = config.runtime.robot_id;
+        }
         spec.working_directory =
             ExpandValue(StringValue(node, "working_directory"), openember_bin_dir);
         const auto readiness = StringValue(node, "readiness", "process");

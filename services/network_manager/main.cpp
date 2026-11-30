@@ -1,5 +1,7 @@
 // Copyright (c) 2022-2026, OpenEmber Team
 // SPDX-License-Identifier: Apache-2.0
+#include <sstream>
+#include "openember/logging/scoped.hpp"
 #include "management.hpp"
 #include "network_sampler.hpp"
 #include "openember/init.hpp"
@@ -25,7 +27,10 @@ std::uint64_t UnixNs() {
 }
 } // namespace
 int main(int argc, char **argv) {
+  openember::logging::DeinitGuard logging_guard;
   try {
+    openember::logging::init_if_needed("network_manager");
+    openember::logging::default_logger().info("initializing node");
     std::string robot = "openember", host, connect = "tcp/127.0.0.1:7447";
     unsigned period = 1000;
     bool manage = false;
@@ -127,9 +132,12 @@ int main(int argc, char **argv) {
     auto sample = prepare();
     if (!publisher.Publish(sample) || !openember::launch::NotifyReady())
       throw std::runtime_error("initial publication or readiness failed");
-    std::cout << "NETWORK_MANAGER_READY host=" << host
-              << " backend=linux-rtnetlink management=" << manage << "\n"
-              << std::flush;
+    {
+      std::ostringstream message;
+      message << "NETWORK_MANAGER_READY host=" << host
+              << " backend=linux-rtnetlink management=" << manage << "";
+      openember::logging::default_logger().info(message.str());
+    }
     while (!stopping && openember::Ok()) {
       n::NodeHeartbeat heartbeat;
       header(heartbeat.mutable_header());
@@ -188,8 +196,11 @@ int main(int argc, char **argv) {
       if (stopping || !openember::Ok())
         break;
       sample = prepare();
-      if (!publisher.Publish(sample))
-        std::cerr << "network publication failed\n";
+      if (!publisher.Publish(sample)) {
+        std::ostringstream message;
+        message << "network publication failed";
+        openember::logging::default_logger().error(message.str());
+      }
     }
     sample = prepare();
     sample.set_online(false);
@@ -198,7 +209,11 @@ int main(int argc, char **argv) {
     management.reset();
     return 0;
   } catch (const std::exception &error) {
-    std::cerr << "NETWORK_MANAGER_ERROR " << error.what() << '\n';
+    {
+      std::ostringstream message;
+      message << "NETWORK_MANAGER_ERROR " << error.what();
+      openember::logging::default_logger().error(message.str());
+    }
     openember::Shutdown();
     return 1;
   }

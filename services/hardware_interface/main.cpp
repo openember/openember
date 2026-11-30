@@ -13,6 +13,7 @@
 
 #include "openember/init.hpp"
 #include "openember/launch.hpp"
+#include "openember/logging/scoped.hpp"
 #include "openember/link/options.hpp"
 #include "openember/node.hpp"
 #include "openember/services/hardware_interface/hardware_config.hpp"
@@ -76,6 +77,7 @@ bool ParseArgs(int argc, char** argv, CliOptions* options) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    openember::logging::DeinitGuard logging_guard;
     CliOptions cli;
     if (!ParseArgs(argc, argv, &cli)) {
         PrintUsage(argv[0]);
@@ -90,19 +92,21 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, HandleStopSignal);
 
     try {
+        openember::logging::init_if_needed(cli.name.empty() ? "hardware_interface" : cli.name);
+        openember::logging::default_logger().info("initializing node");
         auto config = openember::services::hardware_interface::DefaultMockConfig();
         if (!cli.config_path.empty()) {
             auto loaded =
                 openember::services::hardware_interface::LoadConfigFromFile(
                     cli.config_path);
             if (!loaded.Ok()) {
-                std::cerr << "hardware_interface config error: "
-                          << loaded.Err().message << std::endl;
+                openember::logging::default_logger().error(
+                    "hardware_interface config error: " + loaded.Err().message);
                 return 2;
             }
             config = std::move(loaded.Value());
-            std::cout << "hardware_interface loaded config: "
-                      << cli.config_path << std::endl;
+            openember::logging::default_logger().info(
+                "hardware_interface loaded config: " + cli.config_path);
         }
 
         if (!cli.name.empty()) config.node_name=cli.name;
@@ -126,7 +130,7 @@ int main(int argc, char** argv) {
             std::move(app_options));
 
         if (!app.Start()) {
-            std::cerr << "hardware_interface failed to start" << std::endl;
+            openember::logging::default_logger().error("hardware_interface failed to start");
             app.Stop();
             openember::Shutdown();
             return 1;
@@ -135,12 +139,14 @@ int main(int argc, char** argv) {
         if (!openember::launch::NotifyReady()) {
             app.Stop(); openember::Shutdown(); return 1;
         }
+        openember::logging::default_logger().info("HARDWARE_INTERFACE_READY");
         app.Spin([] { return g_stop_signal != 0; });
         app.Stop();
         openember::Shutdown();
         return 0;
     } catch (const std::exception& e) {
-        std::cerr << "hardware_interface failed: " << e.what() << std::endl;
+        openember::logging::default_logger().error(
+            std::string("hardware_interface failed: ") + e.what());
         openember::Shutdown();
         return 1;
     }

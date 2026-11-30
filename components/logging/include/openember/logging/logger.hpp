@@ -91,6 +91,8 @@ private:
 /** Initialize (or replace) the process-wide default logger. */
 void init(LoggerConfig config);
 void init(std::string_view process_name);
+// Atomically initialize once when several node contexts start concurrently.
+bool init_if_needed(std::string_view process_name);
 void deinit();
 
 /** Returns the process-wide logger; creates a default one if needed. */

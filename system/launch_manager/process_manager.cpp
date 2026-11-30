@@ -79,8 +79,9 @@ void ProcessManager::SetEventCallback(EventCallback callback) {
 
 ProcessManager::~ProcessManager() {
     StopAll();
-    for (auto& process : processes_)
+    for (auto &process : processes_) {
         if (process.ready_fd >= 0) close(process.ready_fd);
+    }
 }
 bool ProcessManager::StartAll() {
     for (auto& process : processes_) process.desired = true;
@@ -340,10 +341,15 @@ void ProcessManager::HandleExit(pid_t pid, int status) {
         return;
     }
 
-    LOG_I("Process exited: name=%s pid=%d %s",
-          process->spec.name.c_str(),
-          static_cast<int>(pid),
-          StatusText(status).c_str());
+    const bool expected_exit = ExitedSuccessfully(status) ||
+        ((stopping_ || process->intentional_stop) && WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
+    if (expected_exit) {
+        LOG_I("Process exited: name=%s pid=%d %s", process->spec.name.c_str(),
+              static_cast<int>(pid), StatusText(status).c_str());
+    } else {
+        LOG_E("Process exited: name=%s pid=%d %s", process->spec.name.c_str(),
+              static_cast<int>(pid), StatusText(status).c_str());
+    }
 
     const auto exit_code = ExitCodeFromStatus(status);
     const auto stop_time_unix_ns = UnixTimeNs();

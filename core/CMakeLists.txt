@@ -35,6 +35,7 @@ target_compile_features(openember_core
 target_link_libraries(openember_core
     PUBLIC
         openember::transport
+        logging
 )
 
 if(TARGET openember::msgs_cpp)

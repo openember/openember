@@ -1,5 +1,7 @@
 # OpenEmber 日志模块设计（Logging）
 
+当前已落地的受管日志、配置和边界见 [Runtime 日志第一版](runtime-logging.md)。下文包含历史设计和后续候选能力；不表示已部署独立日志守护进程。
+
 - **版本**：v0.1（草案）
 - **目标读者**：框架开发者、模块/应用开发者、运维
 - **关联**：分层模型见 [layered-architecture-design-guide.md](../architecture/layered-architecture-design-guide.md)；语言策略见 [language-policy.md](../language-policy.md)。

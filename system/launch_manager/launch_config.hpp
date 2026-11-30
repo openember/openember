@@ -16,6 +16,7 @@ enum class RestartPolicy {
 
 struct RuntimeSpec {
     std::string robot_id = "openember";
+    std::map<std::string, std::string> logging_env;
     std::string namespace_name;
     std::string listen_endpoint = "tcp/127.0.0.1:7447";
 };

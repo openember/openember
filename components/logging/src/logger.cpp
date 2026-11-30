@@ -6,6 +6,9 @@
 #include "openember/logging/logger.hpp"
 
 #include "ember_config.h"
+#ifdef OPENEMBER_LOG_JOURNAL
+#include "openember/logging/journal.hpp"
+#endif
 
 #include <cstdarg>
 #include <cstdio>
@@ -237,10 +240,14 @@ LoggerConfig LoggerConfig::from_build_defaults(std::string_view process_name)
 #if defined(OPENEMBER_SPDLOG_TOPIC_RATE_LIMIT)
     cfg.topic_rate_limit = static_cast<int>(OPENEMBER_SPDLOG_TOPIC_RATE_LIMIT);
 #endif
+#ifdef OPENEMBER_LOG_JOURNAL
+    if (JournalEnabled()) cfg.log_level = JournalEnvironment(std::string(process_name)).level;
+#endif
     return cfg;
 }
 
 struct Logger::Impl {
+    bool managed = false;
 #if defined(EMBER_LIBS_USING_SPDLOG)
     std::shared_ptr<spdlog::logger> spd;
 #else
@@ -250,6 +257,12 @@ struct Logger::Impl {
 
 Logger::Logger(LoggerConfig config) : config_(std::move(config)), impl_(std::make_unique<Impl>())
 {
+#ifdef OPENEMBER_LOG_JOURNAL
+    if (JournalEnabled()) {
+        JournalEnvironment(config_.name); // Reject malformed configuration explicitly.
+        impl_->managed = true;
+    }
+#endif
     if (config_.name.empty()) {
         config_.name = "openember";
     }
@@ -268,7 +281,7 @@ Logger::Logger(LoggerConfig config) : config_(std::move(config)), impl_(std::mak
             sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
         }
 
-        if (config_.enable_file) {
+        if (!impl_->managed && config_.enable_file) {
             try {
                 std::filesystem::path dir = config_.file_dir;
                 std::error_code ec;
@@ -277,11 +290,12 @@ Logger::Logger(LoggerConfig config) : config_(std::move(config)), impl_(std::mak
                 const std::size_t max_bytes = config_.max_file_size_mb * 1024u * 1024u;
                 sinks.push_back(std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
                     file.string(), max_bytes, config_.max_file_count));
-            } catch (...) {
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "[openember.logging] file sink unavailable for %s: %s\n", config_.name.c_str(), e.what());
             }
         }
 
-        if (config_.enable_syslog) {
+        if (!impl_->managed && config_.enable_syslog) {
             try {
                 sinks.push_back(std::make_shared<spdlog::sinks::syslog_sink_mt>(
                     config_.name, 0, LOG_USER, true));
@@ -289,7 +303,7 @@ Logger::Logger(LoggerConfig config) : config_(std::move(config)), impl_(std::mak
             }
         }
 
-        if (config_.enable_topic) {
+        if (!impl_->managed && config_.enable_topic) {
             try {
                 auto threshold = parse_level(config_.topic_level, spdlog::level::info);
                 auto ts = std::make_shared<TopicSink>(
@@ -301,15 +315,20 @@ Logger::Logger(LoggerConfig config) : config_(std::move(config)), impl_(std::mak
         }
 
         if (sinks.empty()) {
+            if (impl_->managed) return;
             sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
         }
 
         impl_->spd = std::make_shared<spdlog::logger>(config_.name, sinks.begin(), sinks.end());
-        spdlog::register_logger(impl_->spd);
-        if (config_.make_default) spdlog::set_default_logger(impl_->spd);
+        // Managed loggers own only their terminal sink here. The journal worker
+        // owns persistence and Link; do not register another global logger.
+        if (!impl_->managed) {
+            spdlog::register_logger(impl_->spd);
+            if (config_.make_default) spdlog::set_default_logger(impl_->spd);
+        }
         impl_->spd->set_level(parse_level(config_.log_level, spdlog::level::info));
         impl_->spd->flush_on(parse_level(config_.flush_level, spdlog::level::info));
-        impl_->spd->set_pattern(config_.pattern);
+        impl_->spd->set_pattern(impl_->managed ? "[%n] " + config_.pattern : config_.pattern);
     } catch (...) {
         impl_->spd.reset();
     }
@@ -319,6 +338,7 @@ Logger::Logger(LoggerConfig config) : config_(std::move(config)), impl_(std::mak
 }
 
 bool Logger::available() const noexcept {
+    if (impl_ && impl_->managed) return true;
 #if defined(EMBER_LIBS_USING_SPDLOG)
     return impl_ && static_cast<bool>(impl_->spd);
 #else
@@ -328,6 +348,7 @@ bool Logger::available() const noexcept {
 
 Logger::~Logger()
 {
+    if (impl_ && impl_->managed) return;
 #if defined(EMBER_LIBS_USING_SPDLOG)
     if (impl_ && impl_->spd) {
         try {
@@ -344,6 +365,18 @@ Logger::~Logger()
 
 void Logger::write(Level level, std::string_view tag, std::string_view msg)
 {
+#ifdef OPENEMBER_LOG_JOURNAL
+    if (impl_ && impl_->managed) {
+        ManagedWrite(level, config_.name, tag, msg, config_.log_level);
+        if (!config_.enable_stdout) return;
+#ifndef EMBER_LIBS_USING_SPDLOG
+        const auto threshold = config_.log_level == "debug" ? 10
+                             : config_.log_level == "warn" || config_.log_level == "warning" ? 30
+                             : config_.log_level == "error" ? 40 : 20;
+        if (config_.log_level == "off" || static_cast<int>(level) < threshold) return;
+#endif
+    }
+#endif
 #if defined(EMBER_LIBS_USING_SPDLOG)
     if (!impl_ || !impl_->spd) {
         return;
@@ -413,8 +446,19 @@ void init(std::string_view process_name)
     init(LoggerConfig::from_build_defaults(process_name));
 }
 
+bool init_if_needed(std::string_view process_name) {
+    std::lock_guard lock(g_mu);
+    if (g_default) return false;
+    g_default = std::make_unique<Logger>(LoggerConfig::from_build_defaults(process_name));
+    g_initialized = true;
+    return true;
+}
+
 void deinit()
 {
+#ifdef OPENEMBER_LOG_JOURNAL
+    if (JournalEnabled()) FlushManaged();
+#endif
     std::lock_guard lock(g_mu);
     g_default.reset();
     g_initialized = false;

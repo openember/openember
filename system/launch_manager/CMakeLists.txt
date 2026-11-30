@@ -25,6 +25,6 @@ if(TESTS_ENABLED OR OPENEMBER_ENABLE_TESTS)
     add_executable(test_device_inventory_launch
         ${OPENEMBER_SOURCE_DIR}/components/device_inventory/test/launch_test.cpp launch_config.cpp)
     target_include_directories(test_device_inventory_launch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(test_device_inventory_launch PRIVATE openember::device_inventory)
+    target_link_libraries(test_device_inventory_launch PRIVATE openember::device_inventory logging)
     add_test(NAME device_inventory_launch COMMAND test_device_inventory_launch)
 endif()

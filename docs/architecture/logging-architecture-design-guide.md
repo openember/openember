@@ -1,5 +1,7 @@
 # OpenEmber Runtime 日志系统设计指导文档（Logging Architecture Design Guide）
 
+当前实现与准确接口以 [Runtime 日志第一版](../components/runtime-logging.md) 为准。本文为架构方向，动态等级控制、日志控制服务等尚未实现。
+
 OpenEmber Logging System is designed as a distributed, topic-based runtime observability pipeline with optional centralized log control service.
 
 文档目标是回答三件事：

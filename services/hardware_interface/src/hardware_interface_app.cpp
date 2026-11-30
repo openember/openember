@@ -1,3 +1,5 @@
+#include <sstream>
+#include "openember/logging/logger.hpp"
 #include "openember/services/hardware_interface/hardware_interface_app.hpp"
 
 #include <iostream>
@@ -147,10 +149,14 @@ bool HardwareInterfaceApp::Start() {
     start_attempted_ = true;
     try {
         return StartEndpoints();
-    } catch (const std::exception& e) {
-        std::cerr << "hardware_interface: start failed: " << e.what() << std::endl;
-        Stop();
-        return false;
+    } catch (const std::exception &e) {
+      {
+        std::ostringstream message;
+        message << "hardware_interface: start failed: " << e.what();
+        openember::logging::default_logger().error(message.str());
+      }
+      Stop();
+      return false;
     }
 }
 
@@ -173,33 +179,44 @@ bool HardwareInterfaceApp::StartEndpoints() {
         const auto* config = FindEndpointConfig(endpoint->Id());
         const bool critical = config && config->critical;
         if (!endpoint->Configure()) {
-            std::cerr << "hardware_interface: configure failed for "
-                      << endpoint->Id() << std::endl;
-            endpoint->Stop();
-            if (critical) {
-                Stop();
-                return false;
-            }
-            continue;
+          {
+            std::ostringstream message;
+            message << "hardware_interface: configure failed for "
+                    << endpoint->Id();
+            openember::logging::default_logger().error(message.str());
+          }
+          endpoint->Stop();
+          if (critical) {
+            Stop();
+            return false;
+          }
+          continue;
         }
         if (!endpoint->Start()) {
-            std::cerr << "hardware_interface: start failed for "
-                      << endpoint->Id() << std::endl;
-            endpoint->Stop();
-            if (critical) {
-                Stop();
-                return false;
-            }
-            continue;
+          {
+            std::ostringstream message;
+            message << "hardware_interface: start failed for "
+                    << endpoint->Id();
+            openember::logging::default_logger().error(message.str());
+          }
+          endpoint->Stop();
+          if (critical) {
+            Stop();
+            return false;
+          }
+          continue;
         }
-        std::cout << "hardware_interface started endpoint "
-                  << endpoint->Id() << std::endl;
+        {
+          std::ostringstream message;
+          message << "hardware_interface started endpoint " << endpoint->Id();
+          openember::logging::default_logger().info(message.str());
+        }
         ++started_count;
     }
 
     if (!endpoints_.empty() && started_count == 0) {
-        Stop();
-        return false;
+      Stop();
+      return false;
     }
 
     for (const auto& endpoint : endpoints_) {
@@ -293,19 +310,29 @@ bool HardwareInterfaceApp::BuildEndpoints() {
 
         try {
             endpoints_.push_back(registry_.Create(endpoint_config, context));
-        } catch (const std::exception& e) {
-            std::cerr << "hardware_interface: endpoint " << endpoint_config.endpoint_id << ": " << e.what() << std::endl;
-            if (endpoint_config.critical) return false;
+        } catch (const std::exception &e) {
+          {
+            std::ostringstream message;
+            message << "hardware_interface: endpoint "
+                    << endpoint_config.endpoint_id << ": " << e.what();
+            openember::logging::default_logger().error(message.str());
+          }
+          if (endpoint_config.critical)
+            return false;
         }
     }
 
     if (enabled_count > 0 && endpoints_.empty()) {
-        std::cerr << "hardware_interface: no enabled endpoint is available"
-                  << std::endl;
-        return false;
+      {
+        std::ostringstream message;
+        message << "hardware_interface: no enabled endpoint is available";
+        openember::logging::default_logger().error(message.str());
+      }
+      return false;
     }
     // Composite endpoints must not silently publish onto another endpoint's
-    // primary/additional sample stream. Validate before any endpoint is started.
+    // primary/additional sample stream. Validate before any endpoint is
+    // started.
     std::set<std::string> sample_topics;
     for (const auto& endpoint : endpoints_) {
         const auto* config = FindEndpointConfig(endpoint->Id());

@@ -33,6 +33,9 @@
 
 #include "launch_config.hpp"
 #include "process_manager.hpp"
+#ifdef OPENEMBER_LOG_JOURNAL
+#include "openember/logging/journal.hpp"
+#endif
 
 #include "openember/init.hpp"
 #include "openember/link/options.hpp"
@@ -259,7 +262,7 @@ int CreateLockFile(const std::string& lockfile) {
         perror("Fail to fcntl F_SETLK");
         close(g_lock_fd);
         g_lock_fd = -1;
-        LOG_I("%s has been running", APPLICATION_NAME);
+        std::fprintf(stderr, "%s has been running\n", APPLICATION_NAME);
         return -EMBER_ENOPERM;
     }
 
@@ -524,6 +527,47 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
+    // Acquire ownership before loading configuration or constructing log workers.
+    if (CreateLockFile(cli.pid_file) != EMBER_EOK) {
+        std::fprintf(stderr, "Can not create lock file: %s\n", cli.pid_file.c_str());
+        return 1;
+    }
+    openember::launch::LaunchConfig config;
+    std::string manager_session = "launch-" + std::to_string(UnixTimeNs()) + "-" + std::to_string(getpid());
+#ifdef OPENEMBER_LOG_JOURNAL
+    std::unique_ptr<openember::logging::RunRecorder> run;
+#endif
+    try {
+        config = openember::launch::LoadLaunchConfig(cli.launch_file, bin_dir);
+#ifdef OPENEMBER_LOG_JOURNAL
+        manager_session = openember::logging::NewRunId();
+        if (!config.runtime.logging_env.empty()) {
+            config.runtime.logging_env["OPENEMBER_LOG_RUN"] = manager_session;
+            for (auto &spec : config.processes) spec.env["OPENEMBER_LOG_RUN"] = manager_session;
+        }
+#endif
+        for (const auto &kv : config.runtime.logging_env) {
+            if (setenv(kv.first.c_str(), kv.second.c_str(), 1))
+                throw std::runtime_error("cannot set logging environment");
+        }
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "launch config: %s\n", e.what());
+        DestroyLockFile(cli.pid_file);
+        return 1;
+    }
+#ifdef OPENEMBER_LOG_JOURNAL
+    if (!config.runtime.logging_env.empty()) {
+        try {
+            run = std::make_unique<openember::logging::RunRecorder>(
+                openember::logging::JournalEnvironment(), std::filesystem::absolute(cli.launch_file).string(),
+                std::to_string(EMBER_VERSION) + "." + std::to_string(EMBER_SUBVERSION) + "." + std::to_string(EMBER_REVISION));
+        } catch (const std::exception &e) {
+            std::fprintf(stderr, "run metadata: %s\n", e.what());
+            DestroyLockFile(cli.pid_file);
+            return 1;
+        }
+    }
+#endif
     // Clean up before spdlog's static registry, including lock-failure returns.
     const ScopedLogging logging;
     LOG_I("Start openember app, version: %lu.%lu.%lu", EMBER_VERSION, EMBER_SUBVERSION,
@@ -531,17 +575,13 @@ int main(int argc, char* argv[]) {
     LOG_I("Process id is %d", getpid());
     LOG_I("Launch file: %s", cli.launch_file.c_str());
 
-    if (CreateLockFile(cli.pid_file) != EMBER_EOK) {
-        LOG_E("Can not create lock file: %s", cli.pid_file.c_str());
-        return 1;
-    }
-
     InstallSignals();
 
     int exit_code = 0;
+    std::uint64_t node_failures = 0;
+    std::string exit_reason;
 
     try {
-        auto config = openember::launch::LoadLaunchConfig(cli.launch_file, bin_dir);
         InitLinkRouter(config.runtime);
         auto node = openember::CreateNode(APPLICATION_NAME);
         auto process_event_pub =
@@ -550,8 +590,6 @@ int main(int argc, char* argv[]) {
         auto process_state_pub =
             node->Advertise<openember::msgs::runtime::v1::ProcessStateSnapshot>(
                 "/runtime/process/state");
-        const auto manager_session = "launch-" + std::to_string(UnixTimeNs()) +
-                                     "-" + std::to_string(getpid());
         std::uint64_t snapshot_sequence = 0;
         RuntimeRegistry registry;
         std::mutex heartbeat_mutex;
@@ -579,6 +617,16 @@ int main(int argc, char* argv[]) {
         openember::launch::ProcessManager process_manager(config.processes);
         process_manager.SetEventCallback(
             [&](const openember::launch::ProcessManager::ProcessEvent& event) {
+                using State = openember::launch::ProcessManager::ProcessState;
+                if (event.state == State::kFailed ||
+                    ((event.state == State::kExited || event.state == State::kStopped) && event.exit_code != 0 &&
+                     !(event.state == State::kStopped && event.exit_code == 128 + SIGTERM))) {
+                    ++node_failures;
+#ifdef OPENEMBER_LOG_JOURNAL
+                    if (run) { try { run->UpdateNodeFailures(node_failures); }
+                        catch (const std::exception &e) { std::fprintf(stderr, "run failure metadata: %s\n", e.what()); } }
+#endif
+                }
                 auto msg = BuildProcessEvent(
                     config.runtime, event, process_event_sequence++);
                 if (!process_event_pub.Publish(msg)) {
@@ -611,8 +659,14 @@ int main(int argc, char* argv[]) {
                     runtime_command_mutex,
                     pending_runtime_commands,
                     [&, request]() {
-                        const auto event =
-                            process_manager.StartProcess(ToLaunchProcessSpec(request.process()));
+                        auto spec = ToLaunchProcessSpec(request.process());
+                        for (const auto &kv : config.runtime.logging_env) spec.env.emplace(kv);
+                        if (!config.runtime.logging_env.empty()) {
+                            spec.env["OPENEMBER_LOG_RUN"] = manager_session;
+                            spec.env["OPENEMBER_LOG_NODE"] = spec.name;
+                            spec.env["OPENEMBER_LOG_ROBOT"] = config.runtime.robot_id;
+                        }
+                        const auto event = process_manager.StartProcess(spec);
                         return BuildStartProcessResponse(
                             config.runtime,
                             request,
@@ -689,12 +743,21 @@ int main(int argc, char* argv[]) {
         LOG_I("Stopping launch_manager on signal %d", static_cast<int>(g_signal));
         process_manager.StopAll();
         publish_snapshot(false);
+        exit_reason = "stopped by signal " + std::to_string(static_cast<int>(g_signal));
     } catch (const std::exception& e) {
         LOG_E("launch_manager failed: %s", e.what());
         exit_code = 1;
+        exit_reason = e.what();
     }
 
     openember::Shutdown();
+#ifdef OPENEMBER_LOG_JOURNAL
+    if (run) {
+        openember::logging::FlushManaged();
+        try { run->Finish(exit_code, exit_reason, node_failures); }
+        catch (const std::exception &e) { std::fprintf(stderr, "run completion metadata: %s\n", e.what()); exit_code = 1; }
+    }
+#endif
     DestroyLockFile(cli.pid_file);
     return exit_code;
 }

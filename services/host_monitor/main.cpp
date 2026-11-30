@@ -23,6 +23,7 @@
 #include "openember.h"
 
 #include "host_sampler.hpp"
+#include "host_logging.hpp"
 
 #include "openember/link/options.hpp"
 #include "openember/launch.hpp"
@@ -251,6 +252,7 @@ int main(int argc, char** argv) {
                 kResourcesTopic);
 
         openember::host_monitor::HostSampler sampler(sampler_options);
+        openember::host_monitor::ResourceLogPolicy log_policy;
         const auto start = std::chrono::steady_clock::now();
         const auto start_unix_ns = UnixTimeNs();
         std::uint64_t sequence = 1;
@@ -266,8 +268,9 @@ int main(int argc, char** argv) {
         while (!stopping && openember::Ok()) {
             const auto sample = sampler.Sample();
             auto snapshot = ToProto(sample, sequence);
-            if (!resources_pub.Publish(snapshot)) {
-                LOG_W("publish %s failed", kResourcesTopic);
+            for (const auto& event : log_policy.Observe(sample, resources_pub.Publish(snapshot))) {
+                if (event.warning) { LOG_W("%s", event.message.c_str()); }
+                else { LOG_I("%s", event.message.c_str()); }
             }
 
             openember::msgs::node::v1::NodeHeartbeat heartbeat;
@@ -297,12 +300,7 @@ int main(int argc, char** argv) {
             }
 
             if (sequence % 5 == 0) {
-                LOG_I("cpu=%.1f%% mem_used=%llu/%llu load1=%.2f disks=%zu",
-                      sample.cpu.usage_ratio * 100.0,
-                      static_cast<unsigned long long>(sample.memory.used_bytes),
-                      static_cast<unsigned long long>(sample.memory.total_bytes),
-                      sample.load1,
-                      sample.disks.size());
+                LOG_D("%s", openember::host_monitor::ResourceSummary(sample).c_str());
             }
 
             ++sequence;
