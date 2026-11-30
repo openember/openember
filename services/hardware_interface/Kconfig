@@ -39,6 +39,14 @@ config OPENEMBER_HARDWARE_ENDPOINT_JOINT_CONTROLLER
       loop testing. V1 uses MockJointController and is disabled by default
       until a product explicitly opts into actuator endpoint validation.
 
+config OPENEMBER_HARDWARE_ENDPOINT_UWB
+    bool "UWB"
+    default n
+    depends on OPENEMBER_COMPONENT_SENSOR
+    help
+      Generic IUwb owner and Link observation publisher, with mock and optional
+      ONE1000 driver. Device settings and firmware upgrade are not implemented.
+
 endmenu
 
 endif

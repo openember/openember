@@ -202,6 +202,7 @@ hardware_endpoint_gnss="$(onoff CONFIG_OPENEMBER_HARDWARE_ENDPOINT_GNSS)"
 if ! has_symbol CONFIG_OPENEMBER_HARDWARE_ENDPOINT_GNSS; then
   hardware_endpoint_gnss=ON
 fi
+hardware_endpoint_uwb="$(onoff CONFIG_OPENEMBER_HARDWARE_ENDPOINT_UWB)"
 hardware_endpoint_joint_controller="$(onoff CONFIG_OPENEMBER_HARDWARE_ENDPOINT_JOINT_CONTROLLER)"
 if ! has_symbol CONFIG_OPENEMBER_HARDWARE_ENDPOINT_JOINT_CONTROLLER; then
   hardware_endpoint_joint_controller=OFF
@@ -248,6 +249,7 @@ if [[ "${enable_link}" == "OFF" ]] || [[ "${enable_msgs}" == "OFF" ]] || [[ "${c
   service_hardware_interface=OFF
 fi
 if [[ "${component_sensor}" == "OFF" ]] || [[ "${service_hardware_interface}" == "OFF" ]]; then
+  hardware_endpoint_uwb=OFF
   hardware_endpoint_imu=OFF
   hardware_endpoint_temperature=OFF
   hardware_endpoint_gnss=OFF
@@ -733,6 +735,7 @@ set(OPENEMBER_SERVICE_HOST_MONITOR ${service_host_monitor} CACHE BOOL "Build ser
 set(OPENEMBER_SERVICE_HARDWARE_INTERFACE ${service_hardware_interface} CACHE BOOL "Build services/hardware_interface" FORCE)
 set(OPENEMBER_COMPONENT_ALGORITHM ${component_algorithm} CACHE BOOL "Build Algorithm component" FORCE)
 set(OPENEMBER_COMPONENT_HARDWARE ${component_hardware} CACHE BOOL "Build Hardware common component" FORCE)
+set(OPENEMBER_SENSOR_ONE1000 $(onoff CONFIG_OPENEMBER_SENSOR_ONE1000) CACHE BOOL "Build optional ONE1000 UWB driver" FORCE)
 set(OPENEMBER_SENSOR_YESENSE $(onoff CONFIG_OPENEMBER_SENSOR_YESENSE) CACHE BOOL "Build optional YESENSE IMU driver" FORCE)
 set(OPENEMBER_COMPONENT_SENSOR ${component_sensor} CACHE BOOL "Build Sensor Framework component" FORCE)
 set(OPENEMBER_COMPONENT_ACTUATOR ${component_actuator} CACHE BOOL "Build Actuator Framework component" FORCE)
@@ -744,6 +747,7 @@ set(OPENEMBER_COMPONENT_IMU_LINK $(onoff CONFIG_OPENEMBER_COMPONENT_IMU_LINK) CA
 set(OPENEMBER_COMPONENT_SYSTEM_STATE ${component_system_state} CACHE BOOL "Build whole-device state reducer" FORCE)
 set(OPENEMBER_COMPONENT_POWER ${component_power} CACHE BOOL "Build generic power component" FORCE)
 set(OPENEMBER_COMPONENT_INFERENCE ${component_inference} CACHE BOOL "Build optional ONNX inference component" FORCE)
+set(OPENEMBER_HARDWARE_ENDPOINT_UWB ${hardware_endpoint_uwb} CACHE BOOL "Build Hardware Interface UWB endpoint" FORCE)
 set(OPENEMBER_HARDWARE_ENDPOINT_IMU ${hardware_endpoint_imu} CACHE BOOL "Build Hardware Interface IMU endpoint" FORCE)
 set(OPENEMBER_HARDWARE_ENDPOINT_TEMPERATURE ${hardware_endpoint_temperature} CACHE BOOL "Build Hardware Interface Temperature endpoint" FORCE)
 set(OPENEMBER_HARDWARE_ENDPOINT_GNSS ${hardware_endpoint_gnss} CACHE BOOL "Build Hardware Interface GNSS endpoint" FORCE)

@@ -9,6 +9,7 @@ enum class SensorType {
     kImu,
     kTemperature,
     kGnss,
+    kUwb = 6,
 };
 
 enum class SensorBusType {

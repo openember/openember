@@ -94,6 +94,7 @@ std::uint64_t OptionalUint64(const YAML::Node& node,
 }
 
 std::string DefaultDriverFor(const std::string& type, const std::string& mode) {
+    if (type=="uwb" && mode=="mock") return "mock";
     if (mode == "mock") {
         if (type == "imu") {
             return "mock_imu";
@@ -113,6 +114,7 @@ std::string DefaultDriverFor(const std::string& type, const std::string& mode) {
 }
 
 double DefaultRateFor(const std::string& type) {
+    if (type == "uwb") return 20.0;
     if (type == "imu") {
         return 100.0;
     }
@@ -129,6 +131,7 @@ double DefaultRateFor(const std::string& type) {
 }
 
 std::string DefaultTopicFor(const std::string& type, const std::string& endpoint_id) {
+    if (type == "uwb") return "/sensors/uwb/" + endpoint_id + "/observation";
     if (type == "imu") {
         return "/sensors/imu/" + endpoint_id + "/sample";
     }
@@ -163,6 +166,97 @@ void CheckKeys(const YAML::Node& node, std::initializer_list<const char*> keys,
         if (!allowed.count(key)) throw std::runtime_error(prefix + "." + key + " is unknown");
         if (!seen.insert(key).second) throw std::runtime_error(prefix + "." + key + " is duplicated");
     }
+}
+
+void ParseUwb(EndpointConfig &out, const YAML::Node &node, const std::string &prefix) {
+    if (node["orientation"])
+        throw std::runtime_error(prefix + ": IMU orientation does not apply to UWB");
+    auto &c = out.uwb_driver;
+    c.driver = out.driver;
+    c.sensor_id = out.endpoint_id;
+    c.frame_id = out.frame_id;
+    c.protocol = OptionalString(node, "protocol", out.mode == "mock" ? "mock" : "", prefix);
+    c.model = OptionalString(node, "model", "", prefix);
+    c.mock_rate_hz = out.publish_rate_hz;
+    c.anchor_id = OptionalString(node, "anchor_id", "", prefix);
+    if (const auto connection = node["connection"]) {
+        CheckKeys(connection, {"device", "baud_rate", "rx_poll_wait_ms"}, prefix + ".connection");
+        c.device = RequiredString(connection, "device", prefix);
+        const auto baud = OptionalUint64(connection, "baud_rate", 115200, prefix),
+                   poll = OptionalUint64(connection, "rx_poll_wait_ms", 5, prefix);
+        if (baud > UINT32_MAX || poll < 1 || poll > 10)
+            throw std::runtime_error(prefix + ": invalid UWB serial settings");
+        c.baud_rate = static_cast<std::uint32_t>(baud);
+        c.rx_poll_wait_ms = static_cast<std::uint32_t>(poll);
+    }
+    if ((out.mode == "mock" && (c.driver != "mock" || c.protocol != "mock" || !c.device.empty())) ||
+        (out.mode != "mock" && out.mode != "readonly"))
+        throw std::runtime_error(prefix + ": invalid UWB mode/driver combination");
+    if (c.driver == "one1000") {
+        if (out.mode != "readonly" || c.protocol != "one1000-v3" ||
+            (c.model != "ONE1000" && c.model != "ONE1000-B1") || c.device.empty() ||
+            c.device.front() != '/')
+            throw std::runtime_error(prefix + ": invalid ONE1000 model/protocol/path");
+        switch (c.baud_rate) {
+        case 9600:
+        case 19200:
+        case 38400:
+        case 57600:
+        case 115200:
+        case 230400:
+        case 460800:
+        case 921600:
+            break;
+        default:
+            throw std::runtime_error(prefix + ": unsupported UWB baud rate");
+        }
+    }
+    auto &a = out.uwb_convention;
+    if (const auto angles = node["angles"]) {
+        CheckKeys(angles,
+                  {"unit", "azimuth_sign", "azimuth_offset_deg", "elevation_sign",
+                   "elevation_offset_deg"},
+                  prefix + ".angles");
+        // Unit describes the protocol input, not the already normalized IUwb sample.
+        const auto unit = OptionalString(angles, "unit", "degrees", prefix);
+        if (unit != "degrees" && unit != "radians")
+            throw std::runtime_error(prefix + ": invalid UWB input unit");
+        if (c.driver == "one1000" && unit != "degrees")
+            throw std::runtime_error(prefix + ": ONE1000 V3 wire angles are degrees");
+        a.azimuth_sign = angles["azimuth_sign"] ? angles["azimuth_sign"].as<int>() : 1;
+        a.elevation_sign = angles["elevation_sign"] ? angles["elevation_sign"].as<int>() : 1;
+        a.azimuth_offset_deg = OptionalDouble(angles, "azimuth_offset_deg", 0, prefix);
+        a.elevation_offset_deg = OptionalDouble(angles, "elevation_offset_deg", 0, prefix);
+    }
+    if (const auto mounting = node["mounting"]) {
+        CheckKeys(mounting,
+                  {"body_frame_id", "translation_sensor_in_body_m", "rotation_sensor_to_body_wxyz",
+                   "revision"},
+                  prefix + ".mounting");
+        a.revision = RequiredString(mounting, "revision", prefix);
+        if (RequiredString(mounting, "body_frame_id", prefix) == out.frame_id)
+            throw std::runtime_error(prefix + ": UWB sensor/body frames must differ");
+        const auto t = mounting["translation_sensor_in_body_m"],
+                   q = mounting["rotation_sensor_to_body_wxyz"];
+        if (!t.IsSequence() || t.size() != 3 || !q.IsSequence() || q.size() != 4)
+            throw std::runtime_error(prefix + ": UWB xyz/wxyz lengths are invalid");
+        double norm = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            const double v = q[i].as<double>();
+            if (!std::isfinite(v))
+                throw std::runtime_error(prefix + ": invalid quaternion");
+            norm += v * v;
+        }
+        if (!std::isfinite(norm) || std::abs(norm - 1) > 1e-6)
+            throw std::runtime_error(prefix + ": UWB requires a unit quaternion");
+        for (unsigned i = 0; i < 3; ++i)
+            if (!std::isfinite(t[i].as<double>()))
+                throw std::runtime_error(prefix + ": invalid UWB translation");
+    }
+    sensor::ValidateUwbConvention(a);
+    if (!out.command_topic.empty() || c.sensor_id.size() >= 64 || c.frame_id.size() >= 64 ||
+        c.anchor_id.size() >= 64)
+        throw std::runtime_error(prefix + ": UWB is read-only and uses bounded identifiers");
 }
 
 EndpointConfig ParseEndpoint(const YAML::Node& node, std::size_t index) {
@@ -224,6 +318,8 @@ EndpointConfig ParseEndpoint(const YAML::Node& node, std::size_t index) {
         throw std::runtime_error(prefix + ".publish_rate_hz must be > 0");
     }
 
+    if (config.type=="uwb") ParseUwb(config,node,prefix);
+
     return config;
 }
 
@@ -245,12 +341,14 @@ HardwareInterfaceConfig ParseDevices(const YAML::Node& root, const std::string& 
         // types may have their own schema, validated by their owning service.
         if (!type_filter.empty() && RequiredString(node, "type", prefix) != type_filter) continue;
         CheckKeys(node, {"type", "driver", "model", "enabled", "mode", "topic", "frame_id",
-                         "publish_rate_hz", "critical", "connection", "orientation", "mounting"}, prefix);
+                         "publish_rate_hz", "critical", "connection", "orientation", "mounting", "protocol", "anchor_id", "angles"}, prefix);
+        if (node["type"].as<std::string>()!="uwb" && (node["protocol"] || node["anchor_id"] || node["angles"]))
+            throw std::runtime_error(prefix+": UWB-only configuration on another device type");
         // Reuse the endpoint defaults and rate validation without exposing YAML in public APIs.
         auto endpoint_node = YAML::Clone(node);
         endpoint_node["id"] = id;
         auto endpoint = ParseEndpoint(endpoint_node, config.endpoints.size());
-        if (node["orientation"] || node["mounting"]) {
+        if ((node["orientation"] || node["mounting"]) && endpoint.type!="uwb") {
             if (endpoint.type!="imu" || endpoint.driver!="yesense_readonly") throw std::runtime_error(prefix+": installation requires YESENSE IMU");
             const auto orientation=node["orientation"],mounting=node["mounting"];
             CheckKeys(orientation,{"convention","reference_frame_id"},prefix+".orientation");

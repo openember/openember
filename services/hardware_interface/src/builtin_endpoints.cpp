@@ -1,5 +1,8 @@
 #include "openember/services/hardware_interface/endpoint_registry.hpp"
 #include <stdexcept>
+#if OPENEMBER_HARDWARE_ENDPOINT_UWB
+#include "openember/services/hardware_interface/uwb_endpoint_factory.hpp"
+#endif
 #if OPENEMBER_HI_YESENSE
 #include "openember/sensor/yesense_imu.hpp"
 #include "openember/services/hardware_interface/imu_endpoint_factory.hpp"
@@ -28,6 +31,21 @@ template<class T> EndpointRegistry::Factory MockFactory() {
 }
 EndpointRegistry BuiltinEndpointRegistry() {
     EndpointRegistry registry;
+#if OPENEMBER_HARDWARE_ENDPOINT_UWB
+    const auto drivers=std::make_shared<openember::sensor::UwbDriverRegistry>(openember::sensor::BuiltinUwbDrivers());
+    for (const auto& name:drivers->Drivers()) {
+        registry.Register("uwb",name,{"openember.msgs.sensor.v1.UwbObservation","",
+            openember::msgs::device::v1::DEVICE_CATEGORY_SENSOR},
+            [drivers,name](const EndpointConfig& config,const EndpointContext& context) {
+                if ((name=="mock" && config.mode!="mock") || (name!="mock" && config.mode!="readonly"))
+                    throw std::invalid_argument("UWB driver/mode mismatch");
+                auto options=config.uwb_driver;
+                options.driver=name; options.sensor_id=config.endpoint_id; options.frame_id=config.frame_id;
+                options.mock_rate_hz=config.publish_rate_hz;
+                return MakeUwbEndpoint(config,context,drivers->Create(options));
+            });
+    }
+#endif
 #if OPENEMBER_HARDWARE_ENDPOINT_IMU
     registry.Register("imu", "mock_imu", {"openember.msgs.sensor.v1.ImuSample", "",
         openember::msgs::device::v1::DEVICE_CATEGORY_SENSOR}, MockFactory<ImuEndpoint>());

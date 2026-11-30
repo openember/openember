@@ -58,6 +58,15 @@ if(OPENEMBER_HARDWARE_ENDPOINT_JOINT_CONTROLLER)
     list(APPEND HARDWARE_INTERFACE_SRCS endpoints/joint_controller_endpoint.cpp)
 endif()
 
+if(OPENEMBER_HARDWARE_ENDPOINT_UWB)
+    get_target_property(_uwb_contract openember::msgs_cpp OPENEMBER_UWB_CONTRACT_VERSION)
+    if(NOT _uwb_contract OR _uwb_contract LESS 2)
+        message(FATAL_ERROR "UWB endpoint requires openember-msgs UWB contract v2 (native Cartesian validity)")
+    endif()
+    list(APPEND HARDWARE_INTERFACE_SRCS endpoints/uwb_endpoint.cpp)
+    list(APPEND HARDWARE_INTERFACE_LIBS openember::uwb_drivers)
+endif()
+
 if(TARGET yaml-cpp::yaml-cpp)
     set(HARDWARE_INTERFACE_YAMLCPP_LIB yaml-cpp::yaml-cpp)
 elseif(TARGET yaml-cpp)
@@ -86,6 +95,7 @@ target_link_libraries(openember_hardware_interface_runtime
     PRIVATE ${HARDWARE_INTERFACE_LIBS} ${HARDWARE_INTERFACE_YAMLCPP_LIB})
 
 target_compile_definitions(openember_hardware_interface_runtime PRIVATE
+    OPENEMBER_HARDWARE_ENDPOINT_UWB=$<IF:$<BOOL:${OPENEMBER_HARDWARE_ENDPOINT_UWB}>,1,0>
     OPENEMBER_HARDWARE_ENDPOINT_IMU=$<IF:$<BOOL:${OPENEMBER_HARDWARE_ENDPOINT_IMU}>,1,0>
     OPENEMBER_HARDWARE_ENDPOINT_TEMPERATURE=$<IF:$<BOOL:${OPENEMBER_HARDWARE_ENDPOINT_TEMPERATURE}>,1,0>
     OPENEMBER_HARDWARE_ENDPOINT_GNSS=$<IF:$<BOOL:${OPENEMBER_HARDWARE_ENDPOINT_GNSS}>,1,0>
@@ -99,6 +109,10 @@ OPENEMBER_ADD_EXECUTABLE(TARGET ${PROJECT_NAME}
     DESTINATION bin)
 set_property(TARGET ${PROJECT_NAME} PROPERTY CXX_STANDARD 17)
 set_property(TARGET ${PROJECT_NAME} PROPERTY CXX_STANDARD_REQUIRED ON)
+
+if(OPENEMBER_HARDWARE_ENDPOINT_UWB)
+    set_property(TARGET openember_hardware_interface_runtime PROPERTY OPENEMBER_UWB_ENDPOINT_FACTORY 1)
+endif()
 
 if(TARGET openember::yesense_imu AND OPENEMBER_HARDWARE_ENDPOINT_IMU)
     target_link_libraries(openember_hardware_interface_runtime PRIVATE openember::yesense_imu)

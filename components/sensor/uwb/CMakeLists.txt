@@ -1,0 +1,8 @@
+add_library(openember_uwb_drivers STATIC driver_registry.cpp)
+add_library(openember::uwb_drivers ALIAS openember_uwb_drivers)
+target_link_libraries(openember_uwb_drivers PUBLIC openember::sensor)
+target_compile_features(openember_uwb_drivers PUBLIC cxx_std_17)
+if(TARGET openember::one1000_uwb)
+    target_link_libraries(openember_uwb_drivers PRIVATE openember::one1000_uwb)
+    target_compile_definitions(openember_uwb_drivers PRIVATE OPENEMBER_UWB_ONE1000=1)
+endif()

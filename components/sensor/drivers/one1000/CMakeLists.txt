@@ -1,0 +1,8 @@
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT TARGET openember_lpio)
+    message(FATAL_ERROR "OPENEMBER_SENSOR_ONE1000 requires Linux and LPIO")
+endif()
+add_library(openember_one1000_uwb STATIC src/decoder.cpp src/one1000_uwb.cpp src/serial_settings.cpp)
+add_library(openember::one1000_uwb ALIAS openember_one1000_uwb)
+target_include_directories(openember_one1000_uwb PUBLIC include)
+target_compile_features(openember_one1000_uwb PUBLIC cxx_std_17 PRIVATE cxx_std_20)
+target_link_libraries(openember_one1000_uwb PUBLIC openember::sensor PRIVATE openember_lpio)

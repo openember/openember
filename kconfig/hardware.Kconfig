@@ -20,6 +20,14 @@ config OPENEMBER_COMPONENT_SENSOR
       Build typed C++ sensor interfaces such as IImu, ITemperatureSensor, IGnss,
       plus mock sensor implementations for CI and no-hardware development.
 
+config OPENEMBER_SENSOR_ONE1000
+    bool "ONE1000 / ONE1000-B1 UWB driver (read-only)"
+    default n
+    depends on OPENEMBER_COMPONENT_SENSOR && OPENEMBER_ENABLE_LPIO
+    help
+      Passive ONE1000 V3 UART observations. Tag binding/ranging must already
+      be active; this driver performs no BLE negotiation or device writes.
+
 config OPENEMBER_SENSOR_YESENSE
     bool "YESENSE YIS321 IMU driver (LPIO)"
     default n

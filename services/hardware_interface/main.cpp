@@ -9,8 +9,9 @@
 #include <string>
 #include <utility>
 
-#include "openember/framework/system_bus.hpp"
 #include "openember/init.hpp"
+#include "openember/launch.hpp"
+#include "openember/link/options.hpp"
 #include "openember/node.hpp"
 #include "openember/services/hardware_interface/hardware_config.hpp"
 #include "openember/services/hardware_interface/hardware_interface_app.hpp"
@@ -25,14 +26,16 @@ void HandleStopSignal(int signal) {
 
 struct CliOptions {
     std::string config_path;
+    std::string connect;
     bool show_help = false;
 };
 
 void PrintUsage(const char* program) {
-    std::cout << "Usage: " << program << " [--config <path>]\n"
+    std::cout << "Usage: " << program << " [--config <path>] [--connect <locator>]\n"
               << "\n"
               << "Options:\n"
               << "  --config <path>  Load Hardware Interface YAML config\n"
+              << "  --connect <locator>  Override the local Link router\n"
               << "  -h, --help       Show this help\n";
 }
 
@@ -42,6 +45,11 @@ bool ParseArgs(int argc, char** argv, CliOptions* options) {
         if (arg == "-h" || arg == "--help") {
             options->show_help = true;
             return true;
+        }
+        if (arg == "--connect") {
+            if (i+1>=argc || !options->connect.empty()) { std::cerr<<"expected one --connect locator\n"; return false; }
+            options->connect=argv[++i]; if (options->connect.empty()) return false;
+            continue;
         }
         if (arg == "--config") {
             if (i + 1 >= argc) {
@@ -89,7 +97,11 @@ int main(int argc, char** argv) {
                       << cli.config_path << std::endl;
         }
 
-        openember::framework::InitSystemClient(config.robot_id);
+        openember::RuntimeOptions runtime;
+        runtime.robot_id=config.robot_id;
+        runtime.link=openember::link::LocalClientOptions();
+        if (!cli.connect.empty()) runtime.link.connect=cli.connect;
+        openember::Init(runtime);
         auto node = openember::CreateNode(config.node_name);
 
         openember::services::hardware_interface::HardwareInterfaceAppOptions
@@ -110,6 +122,9 @@ int main(int argc, char** argv) {
             return 1;
         }
 
+        if (!openember::launch::NotifyReady()) {
+            app.Stop(); openember::Shutdown(); return 1;
+        }
         app.Spin([] { return g_stop_signal != 0; });
         app.Stop();
         openember::Shutdown();

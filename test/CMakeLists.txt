@@ -1,6 +1,9 @@
 if(TARGET openember::alerts)
     add_subdirectory(${OPENEMBER_SOURCE_DIR}/components/alerts/test alerts)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+    add_subdirectory(uwb)
+endif()
 
 set(_openember_tests
     minunit_example.c

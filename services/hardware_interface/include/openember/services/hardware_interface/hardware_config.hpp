@@ -6,6 +6,7 @@
 
 #include "openember/hardware/result.hpp"
 #include "openember/sensor/imu/installation.hpp"
+#include "openember/sensor/uwb/driver_registry.hpp"
 
 namespace openember::services::hardware_interface {
 
@@ -32,6 +33,8 @@ struct EndpointConfig {
     std::string model;
     SerialDeviceConfig connection;
     sensor::ImuInstallation imu_installation;
+    sensor::UwbDriverConfig uwb_driver;
+    sensor::UwbConvention uwb_convention;
 };
 
 struct HardwareInterfaceConfig {
