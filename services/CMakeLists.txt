@@ -1,5 +1,10 @@
 set(FOLDER_NAME "services")
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND OPENEMBER_ENABLE_LINK AND OPENEMBER_ENABLE_MSGS
+        AND OPENEMBER_SERVICE_BOARD_MANAGER)
+    add_subdirectory(board_manager)
+endif()
+
 if(NOT DEFINED OPENEMBER_SERVICE_OTA_AGENT OR OPENEMBER_SERVICE_OTA_AGENT)
     add_subdirectory(ota_agent)
 endif()

@@ -10,6 +10,7 @@ if(NOT DEFINED OPENEMBER_COMPONENT_TRANSPORT OR NOT OPENEMBER_COMPONENT_TRANSPOR
 endif()
 
 add_library(openember_core
+    src/access.cpp
     src/context.cpp
     src/init.cpp
     src/node.cpp
