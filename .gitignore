@@ -3,6 +3,11 @@ build*
 !templates/device/scripts/build.sh
 debug
 release
+!tools/release/
+!tools/release/*.py
+!tools/release/*.sh
+!tools/release/README.md
+tools/release/__pycache__/
 
 tmp
 *.user

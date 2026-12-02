@@ -28,3 +28,6 @@ endif()
 
 add_subdirectory(modules)
 add_subdirectory(apps/product_app)
+
+include("${OPENEMBER_DIR}/cmake/OpenEmberRelease.cmake")
+openember_export_release_targets()

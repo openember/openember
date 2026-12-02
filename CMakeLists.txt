@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(OpenEmber VERSION 1.0.0 LANGUAGES CXX C)
+set_property(GLOBAL PROPERTY OPENEMBER_FRAMEWORK_VERSION "${PROJECT_VERSION}")
 
 # Stable paths for both a standalone OpenEmber build and an
 # add_subdirectory(openember) product build.  CMAKE_SOURCE_DIR belongs to the

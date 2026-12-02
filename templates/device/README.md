@@ -34,3 +34,15 @@ Add models under `products/<model>/`, then select one with
 `ember run --dry-run` displays the command without starting processes.
 Build after editing configuration, and update `launch.yaml` if disabling a node.
 `ember defconfig` explicitly resets defaults, backing up `.config.pre-defconfig`.
+
+## Offline runtime release
+
+`products/__MODEL__/release.json` declares runtime targets and resources. After
+building, use `ember package --product __MODEL__ --build-dir <build-directory> --release <release-id> --output <output-directory>`.
+Use `sudo ./activate.sh` to install, prepare and activate the bundle in one step; it does not start or enable services unless `--start`/`--enable` is explicitly supplied.
+The low-level installer remains available for separate operations.
+See `openember/tools/release/README.md` for installation, service preview,
+configuration and rollback. `ember install` still installs the development CLI.
+
+The device installer and runtime entry use `/bin/sh`, without Python, Bash or jq.
+Python is used only on the build side; mutable instance settings are read as plain text.

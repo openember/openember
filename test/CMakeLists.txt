@@ -1,3 +1,10 @@
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME runtime_release COMMAND ${Python3_EXECUTABLE}
+        ${OPENEMBER_SOURCE_DIR}/tools/release/test_release.py)
+    set_tests_properties(runtime_release PROPERTIES LABELS "regression;release" TIMEOUT 120)
+endif()
+
 if(TARGET openember::alerts)
     add_subdirectory(${OPENEMBER_SOURCE_DIR}/components/alerts/test alerts)
 endif()

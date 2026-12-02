@@ -1,0 +1,16 @@
+# Installed runtime entry; development launch remains unchanged.
+runtime:
+  robot_id: __PRODUCT_SLUG__
+  logging:
+    directory: ${env:OPENEMBER_LOG_DIR}
+    level: info
+  link:
+    listen: tcp/127.0.0.1:7447
+nodes:
+  - name: __PRODUCT_SLUG___app
+    command: ${openember.bin}/openember___PRODUCT_SLUG___app
+    args: [--client]
+    restart: on-failure
+    restart_limit: 3
+    startup_timeout_ms: 5000
+    shutdown_timeout_ms: 3000

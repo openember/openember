@@ -35,4 +35,17 @@ with tempfile.TemporaryDirectory(prefix="ember-launch-startup-") as folder:
         capture_output=True, text=True, timeout=10)
     assert result.returncode == 1, (result.returncode, result.stdout, result.stderr)
     assert "Fail to open pid file" in result.stderr
+
+    launch = root / 'check.yaml'
+    launch.write_text('runtime:\n  logging:\n    directory: ' + str(root / 'logs') + '\n'
+                      'nodes:\n  - name: checked-only\n    command: /bin/true\n')
+    result = subprocess.run([launcher, '--check', '--launch', str(launch), '--pid-file', str(root / 'check.pid')],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'nodes=1; no process started' in result.stdout
+    assert not (root / 'check.pid').exists()
+    assert not (root / 'logs').exists()
+    launch.write_text('nodes:\n  - name: missing\n    command: /missing/program\n')
+    result = subprocess.run([launcher, '--check', '--launch', str(launch)], capture_output=True, timeout=10)
+    assert result.returncode == 1
 print("LAUNCH_STARTUP_FAILURE passed: duplicate owner preserved, clean failure exits")

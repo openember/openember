@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "application": "__PRODUCT_SLUG__",
+  "model": "__MODEL__",
+  "install_root": "/data/__PRODUCT_SLUG__",
+  "log_root": "/data/log",
+  "launch": "config/launch.yaml",
+  "system": {},
+  "targets": ["launch_manager", "openember___PRODUCT_SLUG___app"],
+  "required_files": [],
+  "environment": {},
+  "service": {"name": "openember-__PRODUCT_SLUG__", "requires": [], "after": []},
+  "resources": [
+    {"source": "products/__MODEL__/release.launch.yaml", "destination": "config/launch.yaml"}
+  ]
+}

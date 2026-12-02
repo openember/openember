@@ -8,6 +8,7 @@
   - [application-layer-design-guide.md](../architecture/application-layer-design-guide.md)
   - [runtime-supervision-and-product-app-design.md](../architecture/runtime-supervision-and-product-app-design.md)
   - [demos-overview.md](./demos-overview.md)
+  - [产品运行软件发布、安装与开机自启动](runtime-release-and-autostart.md)（2026-12-02 通用离线工具与脚手架已接入，设备开机验收待完成）
 
 ## 1. 要解决的问题
 

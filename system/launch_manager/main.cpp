@@ -206,7 +206,7 @@ std::string ResolveDefaultLaunchFile(const std::string& bin_dir) {
 void PrintUsage(const char* argv0) {
     std::printf(
         "Usage:\n"
-        "  %s [--launch <file>] [launch_file] [--pid-file <file>]\n"
+        "  %s [--launch <file>] [launch_file] [--pid-file <file>] [--check]\n"
         "  %s stop [--pid-file <file>]\n",
         argv0,
         argv0);
@@ -214,6 +214,7 @@ void PrintUsage(const char* argv0) {
 
 struct CliOptions {
     bool stop = false;
+    bool check = false;
     bool help = false;
     bool parse_error = false;
     std::string launch_file;
@@ -228,6 +229,8 @@ CliOptions ParseArgs(int argc, char* argv[], const std::string& bin_dir) {
         const std::string arg(argv[i]);
         if (arg == "stop") {
             options.stop = true;
+        } else if (arg == "--check") {
+            options.check = true;
         } else if (arg == "--help" || arg == "-h") {
             options.help = true;
         } else if (arg == "--launch" && i + 1 < argc) {
@@ -512,6 +515,29 @@ int main(int argc, char* argv[]) {
     if (cli.help) {
         PrintUsage(argv[0]);
         return (cli.stop || cli.parse_error) ? 1 : 0;
+    }
+
+    // Deployment preflight is read-only: no PID ownership, logging workers,
+    // run record, router, child process or device access is created here.
+    if (cli.check) {
+        if (cli.stop) {
+            std::fprintf(stderr, "--check cannot be combined with stop\n");
+            return 1;
+        }
+        try {
+            const auto config = openember::launch::LoadLaunchConfig(cli.launch_file, bin_dir);
+            for (const auto& process : config.processes) {
+                if (process.command.find('/') != std::string::npos && access(process.command.c_str(), X_OK) != 0)
+                    throw std::runtime_error("node executable unavailable: " + process.name);
+                if (!process.working_directory.empty() && !std::filesystem::is_directory(process.working_directory))
+                    throw std::runtime_error("node working directory unavailable: " + process.name);
+            }
+            std::printf("Launch configuration valid: nodes=%zu; no process started\n", config.processes.size());
+            return 0;
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "launch check: %s\n", error.what());
+            return 1;
+        }
     }
 
     if (cli.stop) {

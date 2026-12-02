@@ -708,6 +708,8 @@ web_console、logger、health_monitor 可以订阅。
 
 ### Phase 5：systemd 集成
 
+通用离线发布、安装目录、固定版本启动、systemd/launch 职责及停止约束见[产品运行软件发布、安装与开机自启动](../design/runtime-release-and-autostart.md)。首版通用工具与服务模板已实现，实际设备的初始化衔接、开机和有序停止仍需逐产品验收。
+
 在 Linux 产品中，可由 systemd 启动 `launch_manager`：
 
 ```text

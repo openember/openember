@@ -243,6 +243,7 @@ Usage:
   ember savedefconfig [--product MODEL]  # save current choices to product.defconfig
   ember defconfig [--product MODEL]  # reset with .config.pre-defconfig backup
   ember run [--product MODEL] [--dry-run] [-- launch-manager arguments]
+  ember package --product MODEL --build-dir DIR --release VERSION --output DIR [--asset-root NAME=DIR]
   ember completion bash
   ember install [--prefix <dir>]
   ember uninstall [--prefix <dir>]
@@ -263,6 +264,7 @@ Commands:
   savedefconfig Save current model choices relative to the shared baseline
   defconfig    Reset selected model to checked-in defaults (backs up .config)
   run          Launch selected model with its built launch_manager and launch.yaml
+  package      Create an offline runtime bundle from configured targets; installs/starts nothing
   clean        Remove only the selected, workspace-owned build directory
   completion   Print shell completion script (e.g. "completion bash")
   install      Symlink this script into PATH and optionally register bash completion (~/.bashrc)
@@ -442,6 +444,11 @@ cmd="${1:-help}"
 bd=""
 
 case "${cmd}" in
+  package)
+    ROOT_DIR="$(resolve_realpath "$(find_project_root)")"
+    export_project_roots "${ROOT_DIR}"
+    exec python3 "${OPENEMBER_ORIGIN}/tools/release/package.py" --project "${ROOT_DIR}" "${@:2}"
+    ;;
   new)
     # Does not require an existing project root; uses this OpenEmber checkout as template/framework.
     bash "$(cli_root_dir)/scripts/scaffold/ember-new.sh" "${@:2}"
