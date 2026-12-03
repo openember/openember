@@ -528,7 +528,7 @@ hardware:
       driver: acme.modbus_io_card
       critical: true
       options:
-        endpoint: 192.168.10.20:502
+        endpoint: 192.0.2.20:502
         unit_id: 1
         channels: 10
 ```

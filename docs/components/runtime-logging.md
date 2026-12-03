@@ -77,9 +77,7 @@ OpenEmber Quadruped 接入：
 
 核心 logging_storage/failure/lock/levels 验证滚动保留、身份字段、筛选游标、异常路径和等级；launch 启动失败/依赖测试验证现有启动行为。产品 quadruped_web_logs 使用真实 writer、stdout/stderr 不入库、公共 LogRecord 与 Web 贯通，验证实时、历史、筛选、分页、下载和参数拒绝；不连接硬件。
 
-2026-11-30 验证覆盖核心存储/轮换/筛选/退出回归及 Web 实时、历史、筛选、分页、下载、访问保护。新增真实中间件退出用例，原始 stdout/stderr 哨兵必须留在终端且不进入日志文件、实时流或历史结果；验证无 app 文件名前缀和 origin 字段，带点号与数字后缀的节点仍可正确筛选和读取轮换文件。实机验证使用 P05W（can2/can3）只读预览，不运行运控、不使能电机。
-
-该设备当前目录为 `/home/latent/.local/state/openember/log/P05W_C0_HW1D0/`，目录 0700、文件 0600；旧启动配置和可执行文件位于该设备 `$HOME/.cache/openember/logging-rollback/20261130-211607/`。观察入口仍使用 `/tmp/openember-p05w-real-observe.pid`。部署保持原只读观察配置，不修改硬件、权限凭据或开机自启。
+回归覆盖存储、轮换、筛选、正常退出及 Web 查询和访问保护。原始 stdout/stderr 留在终端，不进入日志文件、实时流或历史结果；带点号与数字后缀的节点也应能正确筛选和读取轮换文件。日志目录权限为 0700、文件为 0600。
 
 ## 周期监测日志
 
@@ -93,13 +91,13 @@ OpenEmber Quadruped 接入：
 
 不从原始 stdout/stderr 猜测错误等级；launch_manager 对非零退出或异常信号单独记录 ERROR，包括正常停止过程中发生的 SIGABRT。主动停止预期的 SIGTERM 不按崩溃处理。不生成 console 文件；历史查询也排除旧 console 来源。
 
-2026-11-30 latent131 实机复验：已按用户要求停止写者后清空 OpenEmber 日志目录；新版仅创建 8 个 app 日志及对应锁，不创建 console 日志。8 个来源均有初始化记录。实测 launch_manager 和 7 个业务节点正常停止，退出码全部为 0，无 Zenoh panic；最终只读预览 7 节点 ready、16 轴反馈新鲜且确认失能、IMU 正常。通用 HI Mock 回归、12 项日志/Web/只读链路测试及 3 项启动管理回归通过。
+退出回归检查日志初始化、全部受管进程退出状态及中间件析构，确保正常停止不产生 panic 或异常退出。硬件观测和运动许可的验收由产品负责。
 
 ## 启动诊断
 
 `log queue full or busy; some records dropped` 表示日志队列在提交时满或锁忙，不表示节点启动失败；计数和 node 用于定位发生丢弃的节点。日志提交为非阻塞尝试，不能将该提示当作硬件或进程就绪判据。启动失败应查看终端 ERROR、对应节点 JSONL 及 launch_manager 的进程退出记录。
 
-2026-12-01：新增按 run_id 归档、运行摘要、启动列表及 tar 导出，概念、状态判定、保留边界和接口以 [启动记录与日志会话](runtime-log-runs.md) 为准。上述历史实机路径下，新启动在 run_id 子目录写入；平铺旧文件不自动归入某次启动。
+日志支持按 run_id 归档、运行摘要、启动列表及 tar 导出，概念、状态判定、保留边界和接口以 [启动记录与日志会话](runtime-log-runs.md) 为准。新启动在日志根目录的 run_id 子目录写入；平铺旧文件不自动归入某次启动。
 
 ## 统一文件浏览与增量更新（2026-12-01）
 

@@ -94,9 +94,9 @@ root 执行时通过 util-linux runuser 以配置用户预检；产品 hook 可�
 实例启动配置使用 `config/runtime.conf`，仅支持以下三个键：
 
 ```ini
-user=latent
+user=<runtime-user>
 log_root=/data/log
-run_dir=/run/openember-quadruped
+run_dir=/run/openember-<application>
 ```
 
 产品允许的设备差异写入 `config/environment.conf`，例如 `OPENEMBER_REAL_GAMEPAD=/dev/input/by-id/<actual-device>`。两者均为逐行 `key=原始值` 文本，不加引号、不做变量展开，不使用 source/eval；支持空行和以 # 开头的注释。重复键、未知键和未声明的环境覆盖会报错。运行版本路径和库路径不能通过设备覆盖项改写。首次 install 不填 runtime user；service --write 负责设置 user、log_root、run_dir，并保留 environment.conf。尚未正式安装的旧 Python 预览格式不做自动迁移，应使用新包；不能将旧 runtime.json 直接改名为 runtime.conf。

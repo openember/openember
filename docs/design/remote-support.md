@@ -1,236 +1,84 @@
-# RobotsBoard Cloud 设备身份与远程支持
+# 设备身份与远程支持
 
-状态：已实现并完成隔离验证；2026-12-04 Cloud 和 latent131 Agent/软件包已部署，真实 SN P05W-202612-000001 激活成功，操作者已通过公网打开远程终端。账号选择与 A/B 升级持久化方案已确认、待实施。
+OpenEmber 通过私有 Unix HTTP 客户端接入独立的设备身份与远程支持 Agent。本文说明框架边界、认证流程及部署要求；具体设备账号、网络地址、身份和部署记录由产品维护。
 
-## 当前方案与代码归属
+## 组件职责
 
-Cloud 按已有 SN/UUID 发出 10 分钟一次性激活码，设备本地生成 Ed25519 私钥并签名绑定，之后通过 60 秒挑战换取 10 分钟、仅支持用途的设备 token。私钥不下发、不上云、不经过浏览器。现有 token 设备兼容保留，无自动迁移。中文契约位于兄弟工程 `robotsboard-cloud/docs/详细设计/设备激活与身份认证.md`。
+- 框架 `services/cloud_agent/` 提供可复用的私有 Unix HTTP 客户端，见[接入说明](../../services/cloud_agent/README.md)。客户端不持有平台 token、设备私钥，不实现 SSH 隧道。
+- 独立 Agent 负责身份存储、认证、SSH 反向隧道、会话期限及本机控制服务。RobotsBoard Cloud 的 Agent 源码由 `robotsboard-cloud/robot-agent/` 维护；平台负责资产、身份绑定、支持会话及终端授权。
+- 产品负责设置界面、运行账号、持久目录、SSH 信任和系统镜像集成。产品 Web 在完成登录及同源校验后，通过后台工作线程调用客户端，以异步请求/结果方式呈现状态。
+- 发布工具通过 `optional_asset_roots` 显式收集可选 Agent。基础发布包不依赖 Python；选装该 Agent 需要 Python 3.10+、OpenSSH 和 systemd。安装保持离线，Agent 来源与内容摘要由发布声明确定。
 
-- `robotsboard-cloud/robot-agent/` 维护身份存储、认证、SSH Agent、私有 Unix 控制服务和可选安装器；与 LatentOS 路径及 CPU ID 解耦。
-- 框架 `services/cloud_agent/` 只提供复用的私有 Unix HTTP 客户端，见[接入说明](../../services/cloud_agent/README.md)。不持有平台 token 或设备私钥，不在框架重新实现隧道。
-- 产品 Web 在已认证、同源校验后的后台工作线程调用客户端，以异步请求/结果方式呈现；产品负责设置界面、部署路径和持久目录。
-- 发布工具支持 `optional_asset_roots`，显式提供 Agent 根目录时才收集它；基础包仍不需要 Python。选装 Agent 需要 Python 3.10+、OpenSSH 和受信任 SSH 配置。
+本机 Agent 使用已有私有控制接口，不需要另加公共 Link 消息来包装同一 API。Web 请求线程不执行 Cloud 请求、SSH 命令或阻塞式 socket 调用。
 
-远程连接默认两小时，固定可选 30/120/1440 分钟，仅由用户主动开启。激活、认证、重启和轮询不建立隧道，也不延长授权。关闭或身份撤销不表示机器人急停；此前远程启动的后台命令仍需按各自机制管理。
+## 激活与设备认证
 
-隔离验证包括 Cloud 57 项、控制服务 6 项、Cloud 浏览器 20 项、产品 Web 25 项相关回归及框架发布工具 6 项；设置页另有浏览器验证。Cloud 新迁移、支持账号/网关公钥/Relay 主机信任已部署；真实激活和打开终端已由操作者验证，实际到期断开和 A/B 系统升级仍需单独验收。
+资产 SN 是设备标识，不是认证凭据；CPU ID 也不能代替持有私钥的证明。设备不保存平台操作者的密码或用户 JWT。
 
-## 已确认的后续方案（2026-12-04，待实施）
+1. 平台有权限的操作者为已建档设备生成有效期 10 分钟的一次性激活码。
+2. 设备在本地生成持久 Ed25519 身份密钥，提交公钥及签名证明，平台原子绑定设备资产并返回结果。激活码已授予本次绑定权限，不重复增加公钥审批步骤。
+3. 后续认证使用有效期 60 秒、单次消费的挑战，签名验证后换取有效期 10 分钟、设备范围的访问 token。
+4. 设备 token 用于已授权的设备功能，不授予平台资产管理权限。已有 token 模式需显式兼容，不自动迁移凭据。
+5. 替换或撤销身份时，应使旧身份派生的访问失效，并终止其支持会话。设备重置与重新绑定是显式操作，不随软件重装发生。
 
-远程登录改为产品可配置的既有非 root 运维账号，安装允许覆盖，激活向 Cloud 登记。沿用账号现有 sudo 策略，Agent 仍用独立系统账号持有设备身份。data 保留 SN/设备密钥、SSH 登录公钥和每台设备的 SSH 主机密钥；两套 root 镜像提供幂等初始化、账号/属主校正、SSHD 配置及服务恢复，等待 data 挂载后执行。恢复不自动开启远程支持或电机。
+身份私钥始终保存在设备端，不进入浏览器、Cloud 数据库、公共发布包、诊断导出或日志。挑战与激活请求需要限制大小、有效期、并发消费及重放；平台不信任设备自行声明的角色或资产归属。
 
-完整中文方案与当前部署差距记录在兄弟工程 `robotsboard-cloud/docs/详细设计/远程支持账号与AB升级持久化.md`。本次只记录方案，尚未修改设备 SSH 账号、sudo 权限或持久文件布局。
-
-## 以下为早期调研记录
-
-以下内容保留历史分析依据。其公钥人工审批、候选 API 和未实现状态已由上方一次性激活码流程及实现取代，不作为当前部署契约。
-
-# Remote support: RobotsBoard Cloud integration assessment
-
-Status: integration proposal and verified protocol assessment, 2026-12-03.
-The OpenEmber settings page and framework client are not implemented by this
-assessment. It does not enable remote access on a robot.
-
-2026-12-03 后续确认：首次绑定采用“平台按已有 SN 生成一次性激活码，设备本地生成身份密钥并提交签名，平台原子绑定公钥并返回结果”。中文主文档位于 `robotsboard-cloud/docs/详细设计/设备激活与身份认证.md`；激活码是平台预先授予的绑定权限，不再额外要求同一次激活重复走公钥申请审批。下文的人工公钥审批属于此前分析备选，实施时以中文主文档的激活流程为准。现有 token 兼容和远程支持需用户主动开启的边界继续有效。
-
-## Existing implementation and source ownership
-
-The platform is RobotsBoard Cloud, `https://cloud.robotsboard.com`.
-
-The local sibling projects contain two generations of the implementation:
-
-- `RobotsBoard/robotsboard-cloud/robot-agent/support_agent.py`: device-token
-  authentication, per-session OpenSSH reverse forwarding, HTTPS heartbeat and
-  local monotonic expiry. The Cloud backend owns the current session protocol.
-- `RobotsBoard/robot-base/robot-agent/`: a later Agent plus `support_control.py`
-  (private Unix HTTP control socket), `support_web.py` (controller), and
-  `device_auth.py` (optional key enrollment). The controller exposes status,
-  start, stop and configure. This Agent retains token-mode compatibility.
-- `LatentOS/latentos_web_console/`: its C++ `SupportAgentClient` calls the private
-  socket; packaging stages an explicit robot-base revision. The source revision
-  recorded there is `c0dc9d9f183f6bc5d3a9eacc3d53b768a729f485`.
-
-The later installation helper reads `/data/.latentos/device/identity.json` and
-invokes LatentOS device-info. Those parts are product-specific and cannot be
-copied into a generic OpenEmber installer. Do not reimplement the SSH tunnel in
-each product or copy the complete LatentOS settings backend.
-
-## Confirmed protocol
-
-Cloud paths use the `/api/v1/support` prefix. Device token authentication
-authorizes session creation, heartbeat and close. Platform operators use their
-own account permissions and a short-lived, single-use terminal ticket.
-
-1. An explicit device-side start requests a session using a temporary Ed25519
-   public key and duration.
-2. The Agent pins the trusted Relay host key and establishes
-   `ssh -NT -R 127.0.0.1:ALLOCATED_PORT:127.0.0.1:ROBOT_SSH_PORT`.
-3. The gateway verifies the robot SSH host key and the support account before
-   reporting connected. The forwarded port is internal to the gateway.
-4. A Cloud terminal uses WSS and a one-use ticket; browser credentials do not
-   become device credentials.
-5. Device-side stop terminates SSH before best-effort Cloud notification. Local
-   monotonic expiry and Cloud expiry both bound a session. Network reconnection
-   does not extend the authorization. Stopping a tunnel does not terminate every
-   background command previously launched through it.
-
-The deployed schema and current source accept exactly **30, 120 and 1440 minutes**.
-The intended Web default is **120 minutes**; the upstream Agent CLI currently
-defaults to 30, so the gateway must explicitly send 120. Arbitrary durations
-would require a separate, consistent change to Cloud, Agent and the Web client.
-
-The current Cloud exposes token-mode session endpoints, without the newer
-robot-base enrollment/challenge/token routes. Existing token provisioning can
-support immediate testing; the proposed key-based enrollment below addresses
-first-time setup. Do not silently assume key enrollment is already available or
-migrate an existing device credential.
-
-## Follow-up: device identity and authentication
-
-The Cloud code already separates the asset from its support credential:
-`Robot.id` is an existing UUID primary key, `Robot.sn` is a unique asset label,
-and `SupportCredential` binds a random token digest and SSH settings to that
-UUID. `PUT /support/robots/{sn}/credential` already issues or rotates a token;
-DELETE revokes it and closes active support sessions. The frontend already has
-a credential configuration section. The missing capability is convenient device
-enrollment and device-owned public-key authentication, not basic token support.
-
-The earlier attempt needed a human Cloud login to create a temporary asset and
-issue its credential. A robot must not store that human's password or user JWT.
-Knowing an SN or a CPU identifier does not authenticate a device.
-
-Recommended extension, pending implementation:
-
-1. A device creates a persistent Ed25519 identity key locally. Its private key
-   never enters the release payload, browser, Cloud database or exported
-   diagnostic configuration. Reinstalling software preserves the key; factory
-   reset/replacement is an explicit new binding operation.
-2. The device submits a registration request and proof of key possession. An
-   administrator selects the existing Cloud robot asset and verifies the public
-   key fingerprint through the authenticated local console before approval.
-   Selecting/claiming an SN alone never approves the request. An initial request
-   may be unbound; only approval assigns the authoritative `Robot.id`.
-3. The approved device signs an expiring, single-use Cloud challenge and receives
-   a short-lived, device-scoped access token. The first allowed use is remote
-   support; this does not grant human asset-management API permissions.
-4. An explicit local enable still opens a bounded support session, defaulting to
-   two hours. Device registration, authentication and remote-support consent are
-   distinct states. Binding/reboot/token renewal never opens a tunnel.
-
-Candidate additive tables are a device-key/registration record (public key,
-fingerprint, robot UUID after approval, pending/active/rejected/revoked status,
-approver and timestamps) and a short-lived authentication challenge (key,
-expected payload/audience, expiry and atomic consumption). Keep the existing
-asset UUID and SN rules; do not add another competing device UUID or require a
-CPU ID. Hardware IDs can be diagnostic metadata but are not proof of possession.
-
-Candidate APIs cover submit/status, authorized list/approve/reject/revoke, and
-challenge/token. Their exact namespace is an implementation decision; keep the
-generic device-auth boundary distinct from the existing support session API.
-Approval/revocation initially reuse `support.credentials`; connecting continues
-to require `support.use` and local consent. Retain current token-mode devices
-without an implicit migration. Revocation/replacement must invalidate derived
-access tokens and terminate sessions authenticated by the revoked key.
-
-The later robot-base `backend/app/support/device_auth.py` provides an existing
-challenge/signature/approval implementation and tests for replay, concurrent
-consumption, key replacement and revocation. Extract its small reusable subset;
-its mandatory `DeviceIdentity`/CPU-ID binding and wider software/SDK workflows
-do not fit the current Cloud schema. Anonymous registration requests need bounded
-size/storage, expiry and rate limits. Approval never trusts a device-supplied
-role, binding target or SSH settings without explicit review.
-
-Required validation includes unapproved-key rejection, incorrect signatures,
-expired/replayed/concurrently consumed challenges, cross-device token rejection,
-permission failures, old token compatibility, revoked/replaced key termination,
-and proof that registering/authenticating cannot itself start remote support.
-
-## Proposed OpenEmber boundary
+## 远程会话
 
 ```mermaid
 flowchart LR
-  W[Authenticated product Web] --> C[Reusable framework support client]
-  C -->|Private local Unix socket| A[RobotsBoard support Agent]
-  A -->|HTTPS session and heartbeat| P[RobotsBoard Cloud]
-  A -->|OpenSSH reverse forwarding| G[Cloud Relay]
-  G -->|Existing tunnel| S[Robot support SSH account]
+  W[已认证的产品 Web] --> C[框架私有客户端]
+  C -->|Unix socket| A[设备 Agent]
+  A -->|HTTPS 认证与心跳| P[Cloud]
+  A -->|OpenSSH 反向隧道| G[Cloud Relay]
+  G -->|已有隧道| S[设备 SSH 登录账号]
 ```
 
-The Agent remains a separately owned platform component. OpenEmber supplies a
-reusable asynchronous client/cache and optional deployment integration. Products
-provide platform configuration and the settings UI. A private local socket is
-appropriate for this machine-local agent; a new public Link message contract is
-not needed just to wrap its existing API.
+Cloud 支持会话使用 `/api/v1/support` 接口。设备 token 授权会话创建、心跳及关闭；平台操作者使用自己的权限和短期、单次终端票据，经 WSS 连接终端。
 
-The Web server must keep its ordinary OS user. LatentOS's root Web process can
-access the existing 0600 Agent socket; OpenEmber cannot. A candidate deployment
-uses a dedicated control group, a traversable private runtime directory and a
-group-accessible socket. Membership grants status/start/stop access, not access
-to the device-token file, Agent state or temporary tunnel keys. Do not grant
-the Web process root or add arbitrary browser-supplied paths/commands.
+只有设备端用户主动开启才创建支持会话。RobotsBoard Cloud 适配默认两小时，可选 30、120、1440 分钟；调用方显式传入时长，其他值需要 Cloud、Agent 和界面一致支持。
 
-The Agent user, robot SSH support user and Web login user are separate
-identities. Credentials, trusted public keys and provisioning live in persistent
-device configuration, outside a replaceable release directory. Installation
-does not open a session; controller startup and remote-session startup are
-different operations. Opening a Web page, rebooting, updating, and retrying a
-status query must not grant a new session or extend an existing one.
+Agent 为会话生成临时 Ed25519 隧道密钥，核验可信 Relay 主机公钥，并建立反向转发：
 
-The existing Agent uses Python standard library plus OpenSSH, not third-party
-Python packages. Reuse would make Python an explicit optional runtime dependency
-of remote support; the existing shell-based base installer must continue to work
-without Python when this optional feature is not selected. Agent resource
-staging must use a declared source revision/content digest and remain offline at
-device installation time.
+```text
+ssh -NT -R 127.0.0.1:<allocated-port>:127.0.0.1:<device-ssh-port>
+```
 
-## Settings interaction
+转发端口仅供网关内部使用。网关核验设备 SSH 主机公钥和登录账号后，才报告连接成功；浏览器凭据不转成设备登录凭据。
 
-- Centered, single-column cards, maximum width 760px, responsive on narrow screens.
-- Omit hardware working mode and policy authorization.
-- Remote support initially shows status, one enable/disable button and a
-  collapsed connection-settings section. Default duration is two hours, with
-  supported 30-minute and 24-hour alternatives.
-- Preconfigure the Cloud address during deployment. Normal use does not require
-  editing it. An active session's duration and platform are fixed; changes apply
-  to a subsequent explicit start.
-- Show connecting, connected, closing, expired and unavailable accurately.
-  Connected state includes expiry/remaining time. Failed or missing status is
-  unknown, not proof that access is off. An unknown start outcome must not be
-  automatically replayed, and the user must still have a way to request close.
-- Login is required, including server-side action checks and same-origin POST
-  handling. There is no role-scope change in this assessment; the previously
-  agreed maintainer-only restriction remains specific to the mainboard page.
-- Cloud and socket I/O run outside the HTTP event loop. Poll only while the
-  settings page is visible; session expiry continues in the Agent without it.
+设备关闭时先结束本机 SSH，再尽力通知 Cloud。Agent 单调时钟与平台期限共同限制授权；网络重连、轮询、刷新页面、重启、激活及 token 续期都不创建新会话，也不延长原会话。关闭通道不保证结束远程启动的后台任务，也不等于机器人急停。
 
-## Verification performed
+## 账号与本机权限
 
-All tests below used exported source copies in a temporary directory and a
-disposable PostgreSQL container, not the Cloud production database:
+Agent 服务账号、SSH 登录账号、Web 服务账号及网页登录身份是不同角色，不能混为一体。
 
-- Current Cloud remote-support suite: **38 passed**, including actual system
-  OpenSSH forwarding, WebSocket terminal roundtrip, device/platform close,
-  expiry, heartbeat loss, credential revocation and authorization loss.
-- Later robot-base controller/configuration tests: **15 passed**.
-- The later Agent was substituted into the disposable current Cloud checkout:
-  **4 passed** Agent compatibility tests, including actual OpenSSH and both local
-  and platform closure. This verifies token-mode compatibility, not availability
-  of key enrollment on Cloud.
+- Agent 使用独立、不可交互登录的系统账号持有身份私钥和会话状态。
+- SSH 登录账号由产品明确配置，必须是已有、可交互登录的非 root 账号；激活时上报，平台按设备保存。沿用该账号原有 sudo 策略，不因接入远程支持而自动扩大权限。
+- Web 保持普通系统账号，通过专用控制组访问 Unix socket。可遍历的私有运行目录与组可访问 socket 只授予状态/开启/关闭能力，不授予读取身份私钥、token、临时隧道密钥的权限。
+- 目标账号的 `authorized_keys` 和可信 Relay 主机公钥由产品安装过程配置，必须经可信渠道取得；不能通过关闭主机检查或未核验的网络扫描建立信任。
 
-Read-only live checks confirmed HTTPS and the OpenAPI schema at the supplied
-Cloud domain, and healthy backend/gateway containers. Relay settings currently
-advertise `134.175.44.45:2222`. These are deployment observations, not framework
-defaults. Trusted Relay/operator public keys were obtained via the existing
-authenticated Cloud administration SSH channel, never by disabling host checks.
+已激活设备更换 SSH 登录账号时，设备配置、目标账号公钥授权和云端登记必须同步；单独修改本机配置不能完成迁移。框架不接受浏览器传入的任意命令或文件路径。
 
-On latent131 an existing `robotbase-support-control.service` was active, its
-private socket belonged to `robot-support-agent`, and status returned closed,
-unconfigured, configuration_error. The inspection did not start a session or
-modify the service, its accounts, permissions or credentials.
+## 持久化与系统镜像
 
-A disposable public terminal probe was prepared, using a local fake robot SSHD,
-temporary Cloud device, the real Agent, HTTPS API and WSS terminal. Execution
-stopped at administrator login because the deployment's initial credentials no
-longer authenticate. No temporary Cloud robot was created and no tunnel was
-opened. Public end-to-end verification remains pending a valid test device
-credential or an authorized Cloud login. Do not report the live tunnel as tested.
+凭据、SN、身份、受信任公钥及每台设备独有的 SSH 主机密钥放在独立持久分区，位于可替换的 release 之外。安装和升级保留实例数据，不自动生成新身份或打开远程连接。
+
+A/B 两套 root 镜像均需提供兼容的恢复代码、账号和服务依赖；恢复必须等待持久分区实际挂载，避免误用 root 上的同名空目录。恢复程序校正限定目录权限，按可信副本恢复 SSH 主机密钥和登录授权，保留原主机身份及其他本地授权公钥。缺失或不可信的恢复材料应明确失败。
+
+产品工具可提供手动安装、检查、恢复、镜像导出及卸载。镜像导出只包含通用恢复代码、unit 和依赖，不包含设备身份、私钥或 SN。安装仅启用后续启动恢复，不自动重启服务；恢复不打开远程会话或使能电机。实际刷写与 A/B 回滚兼容性由产品验收。
+
+## 界面与调用约束
+
+- 设置页使用居中单列和窄屏自适应布局，远程支持显示开启开关、时长及必要状态说明。
+- 平台地址在部署时配置；当前会话的时长和平台固定，修改只作用于下次主动开启。
+- 区分连接中、已连接、关闭中、到期和不可用；已连接状态显示到期或剩余时间。状态缺失或请求失败表示未知，不能当作已关闭。
+- 开启结果不明时不自动重放请求，保留主动关闭入口。
+- 所有操作执行登录、权限及同源检查；页面可见时才轮询，Agent 独立维护会话期限。
+
+## 验证范围
+
+自动验证应覆盖错误签名、挑战过期/重放/并发消费、跨设备 token、权限拒绝、旧 token 兼容、身份替换与撤销，以及注册/认证不会自动开启连接。
+
+会话验证使用隔离平台和本机 SSH 服务，检查实际转发、WebSocket 终端、设备/平台关闭、到期、心跳丢失与授权撤销。本机控制验证检查 socket 权限、异步结果和未知状态处理；界面验证检查主题、窄屏、状态及重复操作。
+
+持久化验证检查重复安装、root 替换、UID/GID 变化、持久分区缺失、主机密钥保持、设备身份保留及镜像导出不含私钥。隔离测试不能替代产品的实际镜像升级、冷启动和 A/B 回滚验收。
