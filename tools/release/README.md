@@ -25,11 +25,14 @@ openember_export_release_targets()
 | system | /etc/os-release 的明确要求，例如 ID、VERSION_ID |
 | resources | source、destination 相对路径，可指定外部 root |
 | asset_roots | 必须通过 --asset-root NAME=DIR 指定的外部资产根 |
+| optional_asset_roots | 可选外部资产根；不提供时跳过引用它的 resources，提供时按正常完整性检查收集 |
 | required_files | 实例文件；area 为 config 或 credentials，path 为相对路径 |
 | environment | OPENEMBER_* 环境；支持 `{release}`、`{config}`、`{credentials}`、`{log}`、`{user}` |
 | device_environment | 上述环境中允许 environment.conf 覆盖的键，版本路径不应列入 |
 | service | name、requires、after，前置服务由产品声明 |
 | activation | 可选 prepare：包内产品实例准备脚本的相对路径 |
+
+可选资源根与必需根不得重名，未知 --asset-root 仍报错。可选根一旦提供，缺失的声明文件同样报错，不会悄悄跳过。可用于显式随包交付设备身份 Agent；基础安装器不因此增加 Python 运行依赖，扩展的安装和运行依赖由扩展自身声明。
 
 目录资源递归收集实际文件并物化源码软链。单个文本资源可用 replace 字典从同一份开发 launch 派生安装路径，每个替换源必须存在，避免维护第二份节点依赖图。
 

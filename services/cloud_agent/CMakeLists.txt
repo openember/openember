@@ -1,0 +1,7 @@
+find_package(nlohmann_json CONFIG REQUIRED)
+add_library(openember_cloud_agent_client STATIC client.cpp)
+add_library(openember::cloud_agent_client ALIAS openember_cloud_agent_client)
+target_include_directories(openember_cloud_agent_client PUBLIC include)
+target_link_libraries(openember_cloud_agent_client PUBLIC nlohmann_json::nlohmann_json)
+target_compile_features(openember_cloud_agent_client PUBLIC cxx_std_17)
+install(DIRECTORY include/ DESTINATION include)

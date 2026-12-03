@@ -44,6 +44,13 @@ config OPENEMBER_SERVICE_NETWORK_MANAGER
       /network/state. Optional --manage uses NetworkManager D-Bus with OS
       permissions. Requires gio-2.0 development headers on Linux.
 
+config OPENEMBER_SERVICE_CLOUD_AGENT
+    bool "Build private local Cloud Agent client"
+    default n
+    help
+      Optional Unix-socket client for device activation and explicit remote
+      support. The independently installed Agent owns device identity keys.
+
 config OPENEMBER_SERVICE_BOARD_MANAGER
     bool "Build service: board_manager"
     default n

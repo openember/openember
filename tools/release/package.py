@@ -227,7 +227,10 @@ def build(args):
         if not separator or name in asset_roots:
             raise ValueError('asset roots must be unique NAME=DIR arguments')
         asset_roots[identifier(name)] = Path(path).resolve()
-    unknown = set(asset_roots) - set(descriptor.get('asset_roots', []))
+    optional_roots = set(descriptor.get('optional_asset_roots', []))
+    if optional_roots & set(descriptor.get('asset_roots', [])):
+        raise ValueError('asset roots cannot be both required and optional')
+    unknown = set(asset_roots) - set(descriptor.get('asset_roots', [])) - optional_roots
     missing = set(descriptor.get('asset_roots', [])) - set(asset_roots)
     if unknown or missing:
         raise ValueError('asset root declaration mismatch; unknown={} missing={}'.format(sorted(unknown), sorted(missing)))
@@ -252,6 +255,8 @@ def build(args):
         for executable in executables:
             copy_file(executable, payload / 'bin' / executable.name)
         for resource in descriptor.get('resources', []):
+            if resource.get('root') in optional_roots and resource['root'] not in asset_roots:
+                continue
             root = asset_roots[resource['root']] if 'root' in resource else project
             source = root / relative(resource['source'])
             target = payload / relative(resource['destination'])

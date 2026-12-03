@@ -355,5 +355,24 @@ class ReleaseTests(unittest.TestCase):
 
 
 
+    def test_optional_external_asset_is_explicit_and_offline(self):
+        path = self.project / 'products/demo/release.json'
+        declaration = dict(self.declaration, optional_asset_roots=['cloud_agent'])
+        declaration['resources'] = self.declaration['resources'] + [
+            {'root':'cloud_agent','source':'readme.txt','destination':'assets/cloud-agent/readme.txt'}]
+        write_json(path,declaration)
+        try:
+            bundle = self.package('optional-absent')
+            self.assertFalse((bundle/'payload/assets/cloud-agent').exists())
+            output = self.base/'optional-present'
+            self.call(sys.executable,TOOLS/'package.py','--project',self.project,'--product','demo',
+                      '--build-dir',self.build,'--release','optional-present','--output',output,
+                      '--asset-root','cloud_agent='+str(self.project/'notes'))
+            with tarfile.open(next(output.glob('*.tar.gz'))) as archive:
+                self.assertEqual(archive.extractfile(next(name for name in archive.getnames() if name.endswith('/payload/assets/cloud-agent/readme.txt'))).read(),b'packaged directory resource')
+        finally:
+            write_json(path,self.declaration)
+
+
 if __name__ == '__main__':
     unittest.main()

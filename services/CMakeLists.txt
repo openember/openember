@@ -1,5 +1,9 @@
 set(FOLDER_NAME "services")
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND OPENEMBER_SERVICE_CLOUD_AGENT)
+    add_subdirectory(cloud_agent)
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND OPENEMBER_ENABLE_LINK AND OPENEMBER_ENABLE_MSGS
         AND OPENEMBER_SERVICE_BOARD_MANAGER)
     add_subdirectory(board_manager)
