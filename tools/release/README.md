@@ -89,6 +89,18 @@ root 执行时通过 util-linux runuser 以配置用户预检；产品 hook 可�
 
 生产安装目录通常需要管理员；--root 可指向无特权测试目录。install 不选择 current、不创建服务、不启动程序。activate 只选择已安装且校验通过的版本；停止后选回旧 release-id 即人工回滚。同标识不同内容不可覆盖。
 
+| 操作 | 是否选择版本 | 是否启动服务 |
+| --- | --- | --- |
+| `install.sh install` | 否，仅安装候选 | 否 |
+| `install.sh activate <release-id>` | 是，更新 `current` | 否 |
+| `activate.sh` | 是，安装、准备、预检后选择本包 | 默认否；显式 `--start` 才启动 |
+| `systemctl start <service>.service` | 否，使用当前选择 | 是；已运行时不替换现有进程 |
+| `systemctl enable <service>.service` | 否 | 否，仅设置开机启用 |
+
+已安装不等于已激活。`systemctl start` 不会扫描 `releases/` 或选择版本号最大的目录；新包只执行 install 时，再次 start 仍使用旧 current。版本切换必须先正常停止本安装及独立开发实例，预检候选后执行 activate，再 start。已启用的开机设置沿用新选择，无需每次重新 enable。服务声明或产品准备步骤有变化时，停机后重新执行组合入口 activate.sh。
+
+核对版本应同时检查 `readlink -f /data/<application>/current`、服务状态和运行进程的实际可执行文件路径。应用启动后固定版本目录，刷新 Web 或改动静态资源不更新已有后端进程。具体服务名、运行账号和设备停机要求由产品操作文档提供。
+
 设备配置和凭据放在 root/config、root/credentials；发布模板仅供核对，不自动伪造实例配置。升级保留实例文件和日志，不自动迁移标定。安装器与运行入口共享 flock，运行时拒绝安装、激活和服务配置修改，锁跨 exec 保留。这只管理本安装实例；迁移前仍须正常停止旧开发目录/tmux 程序和其他设备 owner。
 
 实例启动配置使用 `config/runtime.conf`，仅支持以下三个键：
