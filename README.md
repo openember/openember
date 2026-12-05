@@ -204,3 +204,5 @@ OpenEmber 适用于需要长期运行的智能设备，这些设备通常有这�
 告警状态、事件队列与 warning/error 日志接入见[通用告警组件](docs/design/alerts.md)。
 
 结构化告警事件、完整状态快照与订阅工具见[告警事件与 Link](docs/design/alerts-link.md)。
+
+产品业务状态的 SQLite 持久化、迁移、备份和可选 Redis 客户端见[通用数据库持久化](docs/design/database-persistence.md)。

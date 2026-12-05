@@ -186,6 +186,11 @@ component_system_state="$(onoff CONFIG_OPENEMBER_COMPONENT_SYSTEM_STATE)"
 component_power="$(onoff CONFIG_OPENEMBER_COMPONENT_POWER)"
 component_inference="$(onoff CONFIG_OPENEMBER_COMPONENT_INFERENCE)"
 component_config="$(onoff CONFIG_OPENEMBER_COMPONENT_CONFIG)"
+component_database_sqlite="$(onoff CONFIG_OPENEMBER_COMPONENT_DATABASE_SQLITE)"
+if ! has_symbol CONFIG_OPENEMBER_COMPONENT_DATABASE_SQLITE; then
+  component_database_sqlite=ON
+fi
+component_database_redis="$(onoff CONFIG_OPENEMBER_COMPONENT_DATABASE_REDIS)"
 if ! has_symbol CONFIG_OPENEMBER_COMPONENT_CONFIG; then
   component_config="${use_yamlcpp}"
 fi
@@ -655,6 +660,10 @@ kconfig_bundle_on() {
 bundle_spdlog="$(kconfig_bundle_on CONFIG_OPENEMBER_THIRD_PARTY_BUNDLE_SPDLOG)"
 bundle_nlohmann="$(kconfig_bundle_on CONFIG_OPENEMBER_THIRD_PARTY_BUNDLE_NLOHMANN_JSON)"
 bundle_sqlite="$(kconfig_bundle_on CONFIG_OPENEMBER_THIRD_PARTY_BUNDLE_SQLITE)"
+bundle_hiredis="$(onoff CONFIG_OPENEMBER_THIRD_PARTY_BUNDLE_HIREDIS)"
+if ! has_symbol CONFIG_OPENEMBER_THIRD_PARTY_BUNDLE_HIREDIS && [[ "${component_database_redis}" == ON ]]; then
+  bundle_hiredis=ON
+fi
 bundle_mongoose="$(kconfig_bundle_on CONFIG_OPENEMBER_THIRD_PARTY_BUNDLE_MONGOOSE)"
 bundle_yamlcpp="$(kconfig_bundle_on CONFIG_OPENEMBER_THIRD_PARTY_BUNDLE_YAMLCPP)"
 bundle_asio="$(kconfig_bundle_on CONFIG_OPENEMBER_THIRD_PARTY_BUNDLE_ASIO)"
@@ -747,6 +756,8 @@ set(OPENEMBER_COMPONENT_REMOTE_CONTROL ${component_remote_control} CACHE BOOL "B
 set(OPENEMBER_COMPONENT_ALERTS_LINK ${component_alerts_link} CACHE BOOL "Publish alerts through Link" FORCE)
 set(OPENEMBER_COMPONENT_ALERTS ${component_alerts} CACHE BOOL "Build alert state, events and logging" FORCE)
 set(OPENEMBER_COMPONENT_CONFIG ${component_config} CACHE BOOL "Build YAML runtime configuration component" FORCE)
+set(OPENEMBER_COMPONENT_DATABASE_SQLITE ${component_database_sqlite} CACHE BOOL "Build SQLite persistence" FORCE)
+set(OPENEMBER_COMPONENT_DATABASE_REDIS ${component_database_redis} CACHE BOOL "Build optional Redis client" FORCE)
 set(OPENEMBER_COMPONENT_IMU_LINK $(onoff CONFIG_OPENEMBER_COMPONENT_IMU_LINK) CACHE BOOL "Build authenticated IMU management" FORCE)
 set(OPENEMBER_COMPONENT_SYSTEM_STATE ${component_system_state} CACHE BOOL "Build whole-device state reducer" FORCE)
 set(OPENEMBER_COMPONENT_POWER ${component_power} CACHE BOOL "Build generic power component" FORCE)
@@ -782,6 +793,7 @@ set(OPENEMBER_ENABLE_TOOLS_GAMEPAD_MONITOR ${enable_tools_gamepad_monitor} CACHE
 set(OPENEMBER_THIRD_PARTY_BUNDLE_SPDLOG ${bundle_spdlog} CACHE BOOL "Third-party bundle: spdlog" FORCE)
 set(OPENEMBER_THIRD_PARTY_BUNDLE_NLOHMANN_JSON ${bundle_nlohmann} CACHE BOOL "Third-party bundle: nlohmann/json" FORCE)
 set(OPENEMBER_THIRD_PARTY_BUNDLE_SQLITE ${bundle_sqlite} CACHE BOOL "Third-party bundle: SQLite" FORCE)
+set(OPENEMBER_THIRD_PARTY_BUNDLE_HIREDIS ${bundle_hiredis} CACHE BOOL "Third-party bundle: hiredis" FORCE)
 set(OPENEMBER_THIRD_PARTY_BUNDLE_MONGOOSE ${bundle_mongoose} CACHE BOOL "Third-party bundle: Mongoose" FORCE)
 set(OPENEMBER_THIRD_PARTY_BUNDLE_YAMLCPP ${bundle_yamlcpp} CACHE BOOL "Third-party bundle: yaml-cpp" FORCE)
 set(OPENEMBER_THIRD_PARTY_BUNDLE_ASIO ${bundle_asio} CACHE BOOL "Third-party bundle: Asio" FORCE)

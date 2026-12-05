@@ -32,3 +32,7 @@ if(OPENEMBER_ENABLE_LINK)
         endif()
     endif()
 endif()
+
+if(TARGET openember::database_sqlite)
+    add_subdirectory(database)
+endif()

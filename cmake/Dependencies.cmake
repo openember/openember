@@ -25,6 +25,12 @@ set(OPENEMBER_SQLITE_URL
 
 include(${OPENEMBER_SOURCE_DIR}/cmake/GetSqlite.cmake)
 
+# Optional Redis client; no resolution/prefetch unless selected.
+set(OPENEMBER_HIREDIS_VERSION "1.3.0")
+set(OPENEMBER_HIREDIS_SHA256 "25cee4500f359cf5cad3b51ed62059aadfc0939b05150c1f19c7e2829123631c")
+set(OPENEMBER_HIREDIS_URL "https://github.com/redis/hiredis/archive/refs/tags/v${OPENEMBER_HIREDIS_VERSION}.tar.gz")
+include(${OPENEMBER_SOURCE_DIR}/cmake/GetHiredis.cmake)
+
 # nlohmann/json、yaml-cpp、spdlog、Asio（版本唯一来源）
 set(OPENEMBER_NLOHMANN_JSON_VERSION "3.11.3" CACHE STRING "nlohmann/json version")
 set(OPENEMBER_NLOHMANN_JSON_URL
@@ -551,6 +557,11 @@ function(openember_third_party_prefetch_unused_bundles)
             openember_prepare_paho_mqtt_c_source(_unused)
             message(STATUS "Third-party: pre-fetch only (not built): Paho MQTT C")
         endif()
+    endif()
+
+    if(OPENEMBER_THIRD_PARTY_BUNDLE_HIREDIS AND NOT OPENEMBER_COMPONENT_DATABASE_REDIS)
+        openember_prepare_hiredis_source(_unused)
+        message(STATUS "Third-party: pre-fetch only (not built): hiredis")
     endif()
 
     if(OPENEMBER_THIRD_PARTY_BUNDLE_NNG)

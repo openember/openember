@@ -3,7 +3,8 @@
 - [x] 搭建 CMake 工程
 - [x] 支持消息队列中间件（Paho-MQTT、Mosquitto、ZeroMQ）
 - [x] ~~pub/sub 通信骨架（ember_pubsub）~~ → 已移除，统一为 **msgbus**（见下文「迁移」）
-- [ ] 支持数据库存储（SQLite、MySQL）
+- [x] 通用 SQLite 持久化（参数绑定、事务、迁移、备份）与可选 Redis 客户端
+- [ ] 按产品需求评估 MySQL 等其他数据库
 - [x] 支持 HTTP 服务器（Mongoose）
 - [x] 提供前端网页模板（Bootstrap、Vue）
 - [x] 支持状态机（FSM）

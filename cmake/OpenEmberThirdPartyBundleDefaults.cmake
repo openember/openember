@@ -9,3 +9,8 @@ foreach(_b
             "Include third-party bundle ${_b} in FETCH/VENDOR (OFF = use system install if found)" FORCE)
     endif()
 endforeach()
+
+# New optional dependency: missing legacy symbols must not enable downloads.
+if(NOT DEFINED OPENEMBER_THIRD_PARTY_BUNDLE_HIREDIS)
+    set(OPENEMBER_THIRD_PARTY_BUNDLE_HIREDIS "${OPENEMBER_COMPONENT_DATABASE_REDIS}")
+endif()

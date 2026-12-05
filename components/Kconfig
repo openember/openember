@@ -1,5 +1,20 @@
 menu "Components Layer"
 
+config OPENEMBER_COMPONENT_DATABASE_SQLITE
+    bool "Build component: SQLite database persistence"
+    default y
+    help
+      RAII connections, bound statements, transactions, migrations and backup.
+      Products own file paths, table schemas and when database work runs.
+
+config OPENEMBER_COMPONENT_DATABASE_REDIS
+    bool "Build optional component: Redis client"
+    default n
+    help
+      Binary-safe synchronous commands through hiredis. Products provide a
+      Redis endpoint, credentials, key layout and persistence policy.
+      Does not install or start a Redis server. Disabled builds need no hiredis.
+
 config OPENEMBER_COMPONENT_POWER
     bool "Build component: Power device interfaces and control validation"
     depends on OPENEMBER_COMPONENT_HARDWARE

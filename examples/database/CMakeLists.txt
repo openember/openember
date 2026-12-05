@@ -1,0 +1,5 @@
+if(TARGET openember::database_sqlite)
+    add_executable(database_sqlite_state sqlite_state.cpp)
+    target_link_libraries(database_sqlite_state PRIVATE openember::database_sqlite)
+    install(TARGETS database_sqlite_state RUNTIME DESTINATION bin)
+endif()

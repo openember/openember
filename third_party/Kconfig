@@ -23,6 +23,13 @@ config OPENEMBER_THIRD_PARTY_BUNDLE_SQLITE
     help
       Always required for current OpenEmber build; forced ON.
 
+config OPENEMBER_THIRD_PARTY_BUNDLE_HIREDIS
+    bool "Include hiredis Redis client sources"
+    default n
+    help
+      Required when Redis database support is selected. Otherwise optional
+      pre-fetch only; disabled legacy configurations do not fetch this bundle.
+
 config OPENEMBER_THIRD_PARTY_BUNDLE_MONGOOSE
     bool "Include Mongoose sources"
     default n
@@ -113,6 +120,11 @@ config OPENEMBER_TP_LINK_SQLITE_MONGOOSE
     default y
     select OPENEMBER_THIRD_PARTY_BUNDLE_SQLITE
     select OPENEMBER_THIRD_PARTY_BUNDLE_MONGOOSE
+
+config OPENEMBER_TP_LINK_HIREDIS
+    bool
+    default y if OPENEMBER_COMPONENT_DATABASE_REDIS
+    select OPENEMBER_THIRD_PARTY_BUNDLE_HIREDIS
 
 config OPENEMBER_TP_LINK_YAMLCPP
     bool

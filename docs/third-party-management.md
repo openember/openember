@@ -10,7 +10,7 @@
 | 本地缓存 | `third_party/<cache-key>.tar.gz` 或 `.zip`；FETCH 模式下**先查缓存再联网**，下载仍落盘到 `third_party/`。 |
 | 构建树路径 | `build/_deps/<上游解压顶层目录名>/`，与 GitHub 等官方归档一致（**不再**使用 FetchContent 的 `openember_*-src` 风格目录名）。 |
 | Kconfig | `third_party/Kconfig`：**全部 `OPENEMBER_THIRD_PARTY_BUNDLE_*` 列出**；必选项由 `OPENEMBER_TP_LINK_*` + `select` 锁定；可选预取见 `openember_third_party_prefetch_unused_bundles()`。 |
-| 默认行为 | 未出现在 `.config` 中的 bundle 符号由 `cmake/OpenEmberThirdPartyBundleDefaults.cmake` 视为 **ON**（与历史「默认拉取」一致）。 |
+| 默认行为 | 未出现在 `.config` 中的 bundle 符号由 `cmake/OpenEmberThirdPartyBundleDefaults.cmake` 视为 **ON**（与历史「默认拉取」一致）；新 hiredis 默认跟随 Redis 组件，关闭时不获取。 |
 | 生成 CMake 缓存 | `scripts/kconfig/genconfig.sh` 将 Kconfig 选项写入 `build/config.cmake`（`FORCE`）。 |
 
 实现辅助：`cmake/ThirdPartyArchive.cmake`（解压/下载）、各 `cmake/Get*.cmake`（`openember_third_party_prepare_stage` + `add_subdirectory`）。
@@ -28,6 +28,7 @@
 | 上游 | CMake 版本变量（节选） | 脚本 | 典型启用条件 / 备注 |
 |------|------------------------|------|---------------------|
 | [nlohmann/json](https://github.com/nlohmann/json) | `OPENEMBER_NLOHMANN_JSON_VERSION` | `GetNlohmannJson.cmake` | 全局 JSON（`ember_json_config.h`） |
+| [hiredis](https://github.com/redis/hiredis) | `OPENEMBER_HIREDIS_*` | `GetHiredis.cmake` | 可选 `OPENEMBER_COMPONENT_DATABASE_REDIS=ON`，固定归档 SHA256，BSD 许可证 |
 | [SQLite amalgamation](https://www.sqlite.org/) | `OPENEMBER_SQLITE_*` | `GetSqlite.cmake` | 全局解析（config 等使用） |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | `OPENEMBER_YAMLCPP_VERSION` | `GetYamlCpp.cmake` | `OPENEMBER_WITH_YAMLCPP=ON` |
 | [Asio](https://github.com/chriskohlhoff/asio) standalone | `OPENEMBER_ASIO_TAG` | `GetAsio.cmake` | `OPENEMBER_WITH_ASIO=ON` |
@@ -113,3 +114,7 @@ zenoh-c 1.10.1 的 `rust-toolchain.toml` 指定 Rust 1.97.1；推荐安装 `rust
 ## 相关设计文档
 
 - Msgbus 集成 **Zenoh**（Rust 核心 + C/C++/Python 绑定）：见 `docs/architecture/msgbus-zenoh-integration.md`。
+
+## 数据库客户端
+
+SQLite / Redis 产品 API 与运行约定见[通用数据库持久化](design/database-persistence.md)。hiredis 的 `OPENEMBER_HIREDIS_LOCAL_SOURCE` 指向包含 `hiredis.h` 的源码目录；SYSTEM 模式通过 `OPENEMBER_HIREDIS_ROOT` 查找安装前缀（>= 1.2）。仅选择 bundle 而关闭 Redis 时只准备源码。升级固定归档时须同时更新 `Dependencies.cmake` 中的版本、URL、SHA256 和 `.gitignore` 例外。

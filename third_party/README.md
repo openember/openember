@@ -18,3 +18,7 @@
 ## Git
 
 默认可将 `*.tar.gz` / `*.zip` 加入 `.gitignore`（体积大）；若团队希望提交固定归档，可去掉对应忽略规则。
+
+## 可选 Redis 客户端归档
+
+`hiredis-1.3.0.tar.gz` 是纳入版本管理的固定小型归档，用于产品离线构建。仅启用 Redis 或显式预取 bundle 时使用；版本、URL 和 SHA256 见 `cmake/Dependencies.cmake`，配置时校验摘要。上游 [redis/hiredis](https://github.com/redis/hiredis) 使用 BSD 许可证，原文在归档的 `COPYING`，客户端安装时一并复制。它不包含 Redis 服务进程。

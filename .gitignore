@@ -76,6 +76,8 @@ download/*.zip
 # third_party 离线缓存（与 download 类似；若需提交固定版本可删下列规则）
 third_party/*.tar.gz
 third_party/*.zip
+# Pinned optional Redis client for offline product builds.
+!third_party/hiredis-1.3.0.tar.gz
 
 # Local Kconfig frontends tools downloaded by scripts/kconfig/*
 .kconfig-frontends/
