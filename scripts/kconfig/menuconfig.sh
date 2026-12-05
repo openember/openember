@@ -57,6 +57,10 @@ entry_path="${entry_path//\\/\\\\}"
 entry_path="${entry_path//\"/\\\"}"
 printf 'source "%s"\n' "${entry_path}" >> "${entry}"
 export KCONFIG_CONFIG="${scratch}/.config"
+# Only the disposable staging file is overwritten. Older frontends otherwise
+# rename a temporary file from the source working directory, which fails when
+# sources and the build directory live on different filesystems (e.g. NFS).
+export KCONFIG_OVERWRITECONFIG=1
 cd "${KCONFIG_ROOT}"
 run_conf() {
   LD_LIBRARY_PATH="${LIBDIR}:${LD_LIBRARY_PATH:-}" \

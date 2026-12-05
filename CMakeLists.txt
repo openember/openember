@@ -190,6 +190,14 @@ configure_file(
 ################################################################################
 
 openember_third_party_resolve_nlohmann_json()
+# Product packages are siblings of this framework directory. Promote a system
+# imported target so they can use the same resolved JSON dependency; bundled
+# source targets are already global.
+get_target_property(_openember_json_imported nlohmann_json::nlohmann_json IMPORTED)
+if(_openember_json_imported)
+    set_property(TARGET nlohmann_json::nlohmann_json PROPERTY IMPORTED_GLOBAL TRUE)
+endif()
+
 set(OPENEMBER_JSON_INCLUDE_DIRS "")
 set(OPENEMBER_JSON_LIBRARIES nlohmann_json::nlohmann_json)
 message(STATUS "├── JSON: nlohmann_json (target nlohmann_json::nlohmann_json)")
