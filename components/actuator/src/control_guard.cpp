@@ -104,9 +104,10 @@ bool SampleFresh(std::uint64_t sequence, std::uint64_t received, bool fresh,
     return sequence && received && fresh && max_age && received <= now && now - received <= max_age;
 }
 
-Guard::Guard(Capabilities c, Backend& backend, TokenFactory tokens)
-    : capabilities_(std::move(c)), backend_(backend), tokens_(std::move(tokens)) {
-    if (!ValidateCapabilities(capabilities_).Ok() || !tokens_)
+Guard::Guard(Capabilities c, Backend& backend, TokenFactory tokens, GuardOptions options)
+    : capabilities_(std::move(c)), backend_(backend), tokens_(std::move(tokens)), options_(options) {
+    if (!ValidateCapabilities(capabilities_).Ok() || !tokens_ ||
+        (options_.fault_action != FaultAction::kDisable && options_.fault_action != FaultAction::kStopAndHold))
         throw std::invalid_argument("invalid actuator v2 capabilities or token factory");
     if (!Disable()) { status_.state = State::kFault; status_.fault_reason = Reason::kBackendFailure; }
 }
@@ -146,7 +147,7 @@ void Guard::Revoke() noexcept {
 
 void Guard::Fault(Reason reason) noexcept {
     Revoke();
-    Disable();
+    RespondToFault();
     status_.fault_reason = reason;
     fault_time_ns_ = last_now_ns_;
     if (status_.state != State::kStopped && status_.state != State::kEmergencyStop)
@@ -155,8 +156,19 @@ void Guard::Fault(Reason reason) noexcept {
 
 void Guard::Stop() noexcept {
     Revoke();
-    Disable();
+    RespondToFault();
     status_.state = State::kStopped;
+}
+
+void Guard::RespondToFault() noexcept {
+    if (options_.fault_action == FaultAction::kStopAndHold) {
+        // A later clock error, destructor or owner shutdown cannot replace an
+        // explicitly latched emergency stop with supporting output.
+        if (emergency_latched_) return;
+        status_.support_requested = true;
+        status_.support_accepted = backend_.StopAndHold();
+        if (!status_.support_accepted) status_.backend_failure = true;
+    } else if (options_.fault_action == FaultAction::kDisable) Disable();
 }
 
 bool Guard::Disable() noexcept {
@@ -278,9 +290,19 @@ ControlResult Guard::Control(const Request& r, std::uint64_t now, Permission per
         if (!Owns(r.context, r.lease)) return rejected(Reason::kNotOwner);
         if (r.context.sequence <= management_sequence_) return rejected(Reason::kReplay);
     }
-    // No live request or replay cursor is evicted. Stop paths still disable on exhaustion.
+    // Capacity rejects new work. It is not an actuator fault. Authenticated
+    // emergency requests still execute without allocating an unbounded cache.
     if (cache_.size() >= kMaxRequests || ((acquisition || safety) && cursor == replay_.end() &&
         replay_.size() >= kMaxReplayStreams)) {
+        if (options_.fault_action == FaultAction::kStopAndHold) {
+            if (r.operation != Operation::kEmergencyStop) return rejected(Reason::kBusy);
+            emergency_latched_ = true;
+            Revoke(); status_.state = State::kEmergencyStop; fault_time_ns_ = now;
+            const bool ok = backend_.EmergencyStop();
+            if (!ok) status_.backend_failure = true;
+            return {ok ? ResultCode::kCompleted : ResultCode::kFailed,
+                    ok ? Reason::kNone : Reason::kBackendFailure, status_.state, {}, 0};
+        }
         Stop();
         status_.fault_reason = Reason::kBusy;
         return {ResultCode::kFailed, Reason::kBusy, status_.state, {}, 0};
@@ -319,6 +341,11 @@ ControlResult Guard::Control(const Request& r, std::uint64_t now, Permission per
             status_.state = State::kArmed; arm_time_ns_ = now;
             break;
         case Operation::kRelease:
+            if(options_.fault_action==FaultAction::kStopAndHold) {
+                Fault(Reason::kNotOwner);
+                if(!status_.support_accepted) fail(Reason::kBackendFailure,true);
+                break;
+            }
         case Operation::kDisarm: {
             const auto state = status_.state;
             Revoke();
@@ -328,6 +355,7 @@ ControlResult Guard::Control(const Request& r, std::uint64_t now, Permission per
             break;
         }
         case Operation::kEmergencyStop:
+            emergency_latched_ = true;
             Revoke();
             status_.state = State::kEmergencyStop;
             fault_time_ns_ = now;
@@ -340,12 +368,14 @@ ControlResult Guard::Control(const Request& r, std::uint64_t now, Permission per
                 fail(Reason::kInvalidState); break;
             }
             if (r.context.issued_time_ns <= fault_time_ns_) { fail(Reason::kReplay); break; }
-            if (!Disable() || !backend_.ClearFault()) {
+            if ((options_.fault_action != FaultAction::kStopAndHold && !Disable()) || !backend_.ClearFault()) {
                 status_.backend_failure = true; Fault(); fail(Reason::kBackendFailure, true);
             } else {
                 Revoke(); status_.state = State::kDisarmed;
                 status_.backend_failure = false; status_.fault_reason = Reason::kNone;
                 fault_time_ns_ = 0;
+                status_.support_requested = status_.support_accepted = false;
+                emergency_latched_ = false;
             }
             break;
         default: fail(Reason::kInvalidArgument); break;
@@ -357,6 +387,12 @@ ControlResult Guard::Control(const Request& r, std::uint64_t now, Permission per
     result.state = status_.state;
     cache_.emplace(key, Cached{r, result});
     return result;
+}
+
+void Guard::TripEmergencyStop(std::uint64_t now) noexcept {
+    emergency_latched_=true;Revoke();status_.state=State::kEmergencyStop;fault_time_ns_=now;
+    status_.support_requested=status_.support_accepted=false;
+    if(!backend_.EmergencyStop()) status_.backend_failure=true;
 }
 
 Decision Guard::SetPaused(bool paused, std::uint64_t now) {
@@ -383,6 +419,7 @@ bool Guard::Reset(std::string session) {
     if (!Disable()) {
         status_.state = State::kFault; status_.fault_reason = Reason::kBackendFailure; return false;
     }
+    emergency_latched_ = false;
     return true;
 }
 

@@ -34,7 +34,8 @@ c::Capabilities Capabilities() {
 
 struct FakeBackend : c::Backend {
     bool ready = true, disable_ok = true, apply_ok = true, clear_ok = true, estop_ok = true;
-    bool enabled = false;
+    bool enabled = false, hold_ok = true;
+    int holds = 0;
     int writes = 0, disables = 0, clears = 0, estops = 0;
     std::vector<c::Target> last;
     bool Ready() noexcept override { return ready; }
@@ -45,6 +46,7 @@ struct FakeBackend : c::Backend {
     }
     bool Disable() noexcept override { ++disables; if (disable_ok) enabled = false; return disable_ok; }
     bool EmergencyStop() noexcept override { ++estops; if (estop_ok) enabled = false; return estop_ok; }
+    bool StopAndHold() noexcept override { ++holds; return hold_ok; }
     bool ClearFault() noexcept override { ++clears; return clear_ok; }
 };
 
@@ -53,7 +55,7 @@ struct Fixture {
     int tokens = 0;
     c::Guard guard;
     c::Lease lease;
-    Fixture() : guard(Capabilities(), backend, [&] { return "token-" + std::to_string(++tokens); }) {}
+    Fixture(c::GuardOptions options = {}) : guard(Capabilities(), backend, [&] { return "token-" + std::to_string(++tokens); }, options) {}
     c::Context Context(std::uint64_t now = 1000, std::uint64_t sequence = 1,
                        std::string producer = "motion") const {
         const auto& info = guard.Info();
@@ -431,11 +433,53 @@ void TestArmPreflight() {
     Is(full.guard.CheckArm(full.Request(c::Operation::kArm, 1002, 128, "arm-full"), 1002, kAll), c::Reason::kBusy);
 }
 
+void TestLocalSupport() {
+    using A = openember::actuator::FaultAction;
+    for(bool accepted:{false,true}) {
+        Fixture f({A::kStopAndHold}); f.backend.hold_ok=accepted; f.Arm();
+        const auto old=f.Command(); Check(f.guard.Accept(old,1002).Ok(),"support fixture command failed");
+        const auto disables=f.backend.disables;
+        f.guard.Tick(1102);
+        const auto status=f.guard.Snapshot();
+        Check(status.state==c::State::kFault && !status.owner_generation &&
+              status.support_requested && status.support_accepted==accepted,"watchdog did not revoke and request local support");
+        Check(f.backend.disables==disables && f.backend.holds>0,"hold failure escalated to disable");
+        Check(!f.guard.Accept(old,1103).Ok(),"expired work replayed during support");
+        auto clear=f.Request(c::Operation::kClearFault,1104,2,"clear");
+        Check(f.guard.Control(clear,1104,kAll).code==c::ResultCode::kCompleted &&
+              f.backend.disables==disables,"recoverable clear withdrew support");
+        f.guard.Stop(); Check(f.backend.disables==disables,"owner stop implicitly disabled");
+    }
+    {
+        Fixture release({A::kStopAndHold});release.Arm();const auto disables=release.backend.disables;
+        const auto result=release.guard.Control(release.Request(c::Operation::kRelease,1002,2,"release-to-support"),1002,kAll);
+        Check(result.code==c::ResultCode::kCompleted && release.guard.Snapshot().state==c::State::kFault &&
+              !release.guard.Snapshot().owner_generation && release.backend.disables==disables && release.backend.holds>0,
+              "ordinary release withdrew support");
+        release.guard.TripEmergencyStop(1003);const auto holds=release.backend.holds;
+        release.guard.TripFault(c::Reason::kBackendFailure,1004);release.guard.Stop();
+        Check(release.backend.estops==1 && release.backend.holds==holds,"trusted emergency was lost or later restarted support");
+    }
+    Fixture f({A::kStopAndHold}); f.Arm(); const auto disables=f.backend.disables;
+    for(int i=1;i<=126;++i)
+        Check(f.guard.Control(f.Request(c::Operation::kRenew,1002,i+1,"renew-"+std::to_string(i)),1002,kAll).code==c::ResultCode::kCompleted,"capacity fixture failed");
+    const auto busy=f.guard.Control(f.Request(c::Operation::kRenew,1002,200,"over-capacity"),1002,kAll);
+    Check(busy.reason==c::Reason::kBusy && f.guard.Snapshot().state==c::State::kArmed &&
+          f.backend.disables==disables && f.backend.holds==0,"cache pressure interrupted work");
+    const auto emergency=f.guard.Control(f.Request(c::Operation::kEmergencyStop,1002,201,"manual-estop"),1002,kAll);
+    Check(emergency.state==c::State::kEmergencyStop && f.backend.estops==1,"capacity blocked explicit emergency");
+    const auto holds=f.backend.holds;
+    f.guard.TripFault(c::Reason::kClockMismatch,1); f.guard.Stop();
+    f.guard.TripFault(c::Reason::kBackendFailure,1003);
+    Check(f.backend.holds==holds,"fault or shutdown restarted support after emergency");
+}
+
 int main(int argc, char** argv) {
     try {
         Check(argc == 2, "test case required");
         const std::string name(argv[1]);
-        if (name == "capabilities") TestCapabilities();
+        if (name == "local_support") TestLocalSupport();
+        else if (name == "capabilities") TestCapabilities();
         else if (name == "targets") TestTargets();
         else if (name == "context") TestContext();
         else if (name == "lease") TestLease();

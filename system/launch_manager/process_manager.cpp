@@ -107,7 +107,7 @@ bool ProcessManager::DependsOn(const ManagedProcess& process, const std::string&
 void ProcessManager::StopDependents(const std::string& name) {
     for (auto& dependent : processes_) {
         if (dependent.pid > 0 && dependent.state != ProcessState::kStopping &&
-            DependsOn(dependent, name)) {
+            dependent.spec.stop_on_dependency_failure && DependsOn(dependent, name)) {
             StopDependents(dependent.spec.name);
             StopOne(dependent, "dependency unavailable", {}, true);
         }
@@ -172,6 +172,7 @@ ProcessManager::ProcessEvent ProcessManager::StartProcess(ProcessSpec spec) {
     // contract when starting an existing configured process through that API.
     if (existing) {
         spec.depends_on = existing->spec.depends_on;
+        spec.stop_on_dependency_failure=existing->spec.stop_on_dependency_failure;
         spec.notify_ready = existing->spec.notify_ready;
         spec.startup_timeout = existing->spec.startup_timeout;
         spec.shutdown_timeout = existing->spec.shutdown_timeout;

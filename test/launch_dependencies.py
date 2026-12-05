@@ -65,6 +65,21 @@ with tempfile.TemporaryDirectory(prefix='ember-dependencies-') as folder:
         assert max(e[0] for e in entries if e[1:3]==['consumer','exit'])<max(e[0] for e in entries if e[1:3]==['provider','stop'])
     finally: finish(process,output)
     (root/'events').unlink(missing_ok=True)
+    consumer=spec('consumer',['provider']);consumer['stop_on_dependency_failure']=False
+    process,output=start([consumer,spec('provider')])
+    try:
+        wait(lambda:any(e[1:3]==['consumer','ready'] for e in events()))
+        provider=next(e[3] for e in events() if e[1:3]==['provider','start'])
+        os.kill(provider,signal.SIGKILL)
+        wait(lambda:sum(e[1:3]==['provider','ready'] for e in events())==2)
+        history=events()
+        assert sum(e[1:3]==['consumer','start'] for e in history)==1
+        assert not any(e[1:3]==['consumer','stop'] for e in history)
+        process.terminate();assert process.wait(timeout=8)==0
+        history=events()
+        assert max(e[0] for e in history if e[1:3]==['consumer','exit'])<max(e[0] for e in history if e[1:3]==['provider','stop'])
+    finally:finish(process,output)
+    (root/'events').unlink(missing_ok=True)
     process,output=start([spec('consumer',['provider']),spec('provider')])
     try:
         wait(lambda:any(e[1:3]==['consumer','ready'] for e in events()))

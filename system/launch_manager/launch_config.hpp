@@ -28,6 +28,9 @@ struct ProcessSpec {
     std::map<std::string, std::string> env;
     std::string working_directory;
     std::vector<std::string> depends_on;
+    // Still gates initial startup and orderly shutdown. An independent
+    // controller may observe provider loss itself without a synthetic SIGTERM.
+    bool stop_on_dependency_failure = true;
     bool notify_ready = false;  // readiness: notify uses an inherited private socket.
     RestartPolicy restart = RestartPolicy::kNever;
     std::uint32_t restart_limit = 0;

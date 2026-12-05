@@ -257,6 +257,8 @@ LaunchConfig LoadLaunchConfig(const std::string& path,
             std::chrono::milliseconds(UIntValue(node, "shutdown_timeout_ms", 3000));
         if(node["force_kill_on_shutdown_timeout"])
             spec.force_kill_on_shutdown_timeout=node["force_kill_on_shutdown_timeout"].as<bool>();
+        if(node["stop_on_dependency_failure"])
+            spec.stop_on_dependency_failure=node["stop_on_dependency_failure"].as<bool>();
         spec.heartbeat_timeout =
             std::chrono::milliseconds(UIntValue(node, "heartbeat_timeout_ms", 0));
 

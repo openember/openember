@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "openember/actuator/joint_types.hpp"
+#include "openember/actuator/fault_response.hpp"
 
 namespace openember::actuator::control {
 
@@ -89,6 +90,7 @@ struct Status {
     State state = State::kDisarmed;
     bool paused = false;
     bool backend_failure = false;
+    bool support_requested = false, support_accepted = false;
     Reason fault_reason = Reason::kNone;
     std::uint64_t owner_generation = 0;
     std::string owner_producer_session;
@@ -118,6 +120,15 @@ public:
     virtual bool Disable() noexcept = 0;
     virtual bool EmergencyStop() noexcept = 0;
     virtual bool ClearFault() noexcept = 0;
+    // A product-owned local controller, independent of external command/lease
+    // lifetime. False reports unconfirmed support; it never authorizes Disable.
+    virtual bool StopAndHold() noexcept { return false; }
+};
+
+struct GuardOptions {
+    // Preserve existing products' behavior unless their owner explicitly
+    // supplies an independent support backend.
+    FaultAction fault_action = FaultAction::kDisable;
 };
 
 // Single owner: call Tick on every I/O cycle, even without incoming commands.
@@ -127,7 +138,7 @@ public:
 class Guard {
 public:
     using TokenFactory = std::function<std::string()>;
-    Guard(Capabilities capabilities, Backend& backend, TokenFactory tokens);
+    Guard(Capabilities capabilities, Backend& backend, TokenFactory tokens, GuardOptions options = {});
     ~Guard();
     Guard(const Guard&) = delete;
     Guard& operator=(const Guard&) = delete;
@@ -150,6 +161,9 @@ public:
     void Tick(std::uint64_t now_ns);
     // Owner-side feedback/interlock failure, never a network management action.
     void TripFault(Reason reason, std::uint64_t now_ns);
+    // Trusted, verified hardware emergency source; independent of cache/lease
+    // capacity and never constructed from ordinary readiness failures.
+    void TripEmergencyStop(std::uint64_t now_ns) noexcept;
     Decision SetPaused(bool paused, std::uint64_t now_ns);
     // Owner must supply a never-reused session ID after resetting the backend.
     // An invalid reset faults and clears targets, rather than resuming old control.
@@ -164,17 +178,20 @@ private:
     void Revoke() noexcept;
     void Fault(Reason reason = Reason::kBackendFailure) noexcept;
     bool Disable() noexcept;
+    void RespondToFault() noexcept;
     Decision Reject(Reason reason);
 
     Capabilities capabilities_;
     Backend& backend_;
     TokenFactory tokens_;
+    GuardOptions options_;
     Status status_;
     Lease lease_;
     std::uint64_t generation_ = 0, management_sequence_ = 0;
     std::uint64_t arm_time_ns_ = 0, last_now_ns_ = 0;
     std::uint64_t fault_time_ns_ = 0;
     std::optional<Command> target_;
+    bool emergency_latched_ = false;
     // Never evict live idempotency entries or replay cursors within a session.
     // Exhaustion fails closed; stopped sessions require a fresh session ID.
     std::map<Key, Cached> cache_;
