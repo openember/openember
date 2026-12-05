@@ -5,6 +5,7 @@
 - [Application Layer 设计指导手册](architecture/application-layer-design-guide.md)
 - [Runtime Supervision 与 Product App 设计方案](architecture/runtime-supervision-and-product-app-design.md)
 - [框架分层设计文档](architecture/layered-architecture-design-guide.md)
+- [通用里程计消息接入边界](design/odometry-contract-integration.md)
 
 
 ## 分层结构
